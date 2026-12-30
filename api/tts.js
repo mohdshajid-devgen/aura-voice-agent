@@ -3,12 +3,12 @@
 // natural than phone browser voices. Key stays server-side only.
 // If SARVAM_API_KEY is not set, returns 503 and the browser falls
 // back to its built-in voice, so the link always works.
-const SPEAKERS = { "sarvam-priya": "priya", "sarvam-ishita": "ishita", "sarvam-kavya": "kavya" };
+const SPEAKERS = { "sarvam-ishita": "ishita", "sarvam-simran": "simran", "sarvam-ritu": "ritu", "sarvam-neha": "neha", "sarvam-shreya": "shreya" };
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
   const key = process.env.SARVAM_API_KEY;
   if (!key) return res.status(503).json({ error: "SARVAM_API_KEY not set" });
-  const { text = "", voice = "sarvam-priya", speed = 1, language = "en-IN" } = req.body || {};
+  const { text = "", voice = "sarvam-ishita", speed = 1, language = "en-IN" } = req.body || {};
   if (!String(text).trim()) return res.status(400).json({ error: "text required" });
   try {
     const r = await fetch("https://api.sarvam.ai/text-to-speech", {
@@ -18,7 +18,7 @@ export default async function handler(req, res) {
         text: String(text).slice(0, 2400),
         target_language_code: language === "hi-IN" ? "hi-IN" : "en-IN",
         model: "bulbul:v3",
-        speaker: SPEAKERS[voice] || "priya",
+        speaker: SPEAKERS[voice] || "ishita",
         pace: Math.min(1.3, Math.max(0.7, Number(speed) || 1)),
         output_audio_codec: "mp3",
         speech_sample_rate: 16000,
