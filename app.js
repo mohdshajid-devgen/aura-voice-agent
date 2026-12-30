@@ -31,6 +31,12 @@ function scheduleAutoListen(delay=650){
 // matching her last words are ignored in userSaid/isEcho.
 function startListening(attempt=0){
   if(!call || ariaSpeaking || recogRunning) return;
+  // Android Chrome: holding a getUserMedia stream while
+  // SpeechRecognition runs starves recognition - UI says Listening
+  // but no transcript ever arrives (Shajid's 31 Dec test). Reliable
+  // listening first: the echo monitor only holds the mic while Aria
+  // speaks, and is always released before recognition opens.
+  stopEchoMonitor();
   if(!recog){ $("error").textContent = "⚠️ Speech recognition needs Chrome. You can type below instead."; return; }
   recogWanted=true; listening=true; setStatus("Listening"); $("orb").className="listening";
   // Chrome throws InvalidStateError if start() is called while the
@@ -60,8 +66,10 @@ let echoFloor = 0.01, loudSince = 0, speakStartedAt = 0;
 async function startEchoMonitor(){
   if (micStream || !navigator.mediaDevices?.getUserMedia) return;
   try {
-    micStream = await navigator.mediaDevices.getUserMedia({ audio: {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: {
       echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    if (!call || !ariaSpeaking) { stream.getTracks().forEach(t => t.stop()); return; }
+    micStream = stream;
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     const src = audioCtx.createMediaStreamSource(micStream);
     analyser = audioCtx.createAnalyser(); analyser.fftSize = 512;
@@ -100,8 +108,9 @@ function bargeIn(){
   // (no settling delay) and mark a capture window so the echo guard
   // cannot discard their first words as Aria's own voice.
   bargeCaptureUntil = Date.now() + 10000; interimText = "";
+  stopEchoMonitor(); // hand the mic to recognition alone
   setStatus("Listening"); $("orb").className = "listening"; updateMic();
-  startListening();
+  setTimeout(startListening, 250); // let Android release the stream
 }
 
 // ---------- tools: rules live in code ----------
@@ -198,12 +207,14 @@ async function speakSarvam(text, prof, mySeq, finish){
 }
 function speak(text, done) {
   pauseRecog(); ariaSpeaking = true; speakStartedAt = Date.now(); loudSince = 0; const mySeq = ++speakSeq;
+  if (call) startEchoMonitor(); // mic held only while Aria speaks
   lastAriaTexts = [...lastAriaTexts.slice(-2), text];
   stopVoice();
   const prof = currentProfile();
   setStatus("Speaking"); $("orb").className = "speaking";
   let finished=false;
   const finish=()=>{ if(finished||mySeq!==speakSeq) return; finished=true; ariaSpeaking=false;
+    stopEchoMonitor(); // release mic before recognition resumes
     $("orb").className=""; if(call) setStatus("Listening"); else updateMic(); done&&done(); scheduleAutoListen(); };
   if(prof?.sarvam){ speakSarvam(text, prof, mySeq, finish); return; }
   speakBrowserChunks(text, prof, mySeq, finish);
@@ -305,7 +316,7 @@ function userSaid(text, typed=false) {
   clearTimeout(silenceTimer); $("error").textContent = "";
   addTurn("Customer", text);
   call.messages.push({ role:"user", content:text });
-  speakSeq++; stopVoice(); ariaSpeaking = false; // interruption: stop talking, listen
+  speakSeq++; stopVoice(); ariaSpeaking = false; stopEchoMonitor(); // interruption: stop talking, listen
   askBrain();
 }
 // Silence check-in (PDF: check in once, then politely end) — but only
@@ -333,7 +344,8 @@ function startCall(opts={}) {
   checkedIn = false; userHasSpoken = false; listening = false; recogWanted = false;
   thinking = false; autoListen = true; lastSpeechAt = Date.now();
   showMic(true); // mic button animates in only once the call starts
-  startEchoMonitor(); // echo-cancelled level watch for voice barge-in
+  // No echo monitor yet: it starts inside speak() and is released
+  // before listening, so recognition always owns the mic alone.
   const greet = "Hello, thank you for calling Aura Skincare. I am Aria. How can I help you today?";
   call.messages.push({ role:"assistant", content:greet }); addTurn("Aria", greet);
   if(!opts.silent) speak(greet); else setStatus("Your turn");
@@ -352,6 +364,8 @@ function startCall(opts={}) {
   recog.onerror = e => { listening = false; recogWanted = false; recogRunning = false;
     // Aborted/no-speech during barge-in capture: reopen at once so the
     // rest of the interrupting sentence is still heard.
+    if (e.error === "audio-capture" && call && !ariaSpeaking) {
+      stopEchoMonitor(); setTimeout(startListening, 400); return; }
     if ((e.error === "aborted" || e.error === "no-speech") && call && !ariaSpeaking
         && Date.now() < bargeCaptureUntil) { setTimeout(startListening, 120); return; }
     if (e.error === "not-allowed")
