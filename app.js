@@ -65,41 +65,36 @@ const tools = {
 };
 
 // ---------- speech out ----------
-// Voice profiles: real browser voices PLUS pitch variants, so there are
-// always at least 3 clearly different voices even on a phone that ships
-// only one TTS voice (common on Android). Selection is a profile id and
-// is never reset by voiceschanged (that reset made every voice sound same).
-function rawVoices() { return speechSynthesis.getVoices().filter(v => /^(en|hi)/i.test(v.lang)); }
-function voiceProfiles() {
-  const vs = rawVoices();
-  const rank = v => { const n = v.name.toLowerCase();
-    let r = /en[-_]IN/i.test(v.lang) ? 0 : /hi/i.test(v.lang) ? 10 : /en/i.test(v.lang) ? 20 : 30;
-    if (/(neerja|heera|swara|kalpana|female|zira|aria|jenny|samantha)/.test(n)) r -= 4;
-    if (/(natural|neural|online|google)/.test(n)) r -= 3;
-    if (/(male|david|ravi|hemant|prabhat)/.test(n)) r += 5;
+// Voice list (Shajid's pick after testing): Sarvam voices only, plus the
+// browser English (UK) voice he liked. Ishita is the default. Priya/Kavya
+// and the old pitch variants were removed because they sounded poor.
+const SARVAM_VOICES = [
+  { id:"sarvam-ishita", label:"Ishita (Sarvam, default)", sarvam:true },
+  { id:"sarvam-simran", label:"Simran (Sarvam)", sarvam:true },
+  { id:"sarvam-ritu", label:"Ritu (Sarvam)", sarvam:true },
+  { id:"sarvam-neha", label:"Neha (Sarvam)", sarvam:true },
+  { id:"sarvam-shreya", label:"Shreya (Sarvam)", sarvam:true },
+];
+function ukVoice() {
+  const vs = speechSynthesis.getVoices().filter(v => /en[-_]GB/i.test(v.lang));
+  if (!vs.length) return null;
+  const score = v => { const n = v.name.toLowerCase(); let r = 0;
+    if (/(female|sonia|libby|hazel|serena|kate|google uk english female)/.test(n)) r -= 4;
+    if (/(natural|neural|online|google)/.test(n)) r -= 2;
+    if (/(male|ryan|george|daniel|arthur)/.test(n)) r += 5;
     return r; };
-  const sorted = [...vs].sort((a, b) => rank(a) - rank(b));
-  const profiles = [
-    { id:"sarvam-priya", label:"Aria Natural — Priya (Sarvam, recommended)", sarvam:true },
-    { id:"sarvam-ishita", label:"Aria Soft — Ishita (Sarvam)", sarvam:true },
-    { id:"sarvam-kavya", label:"Aria Bright Voice — Kavya (Sarvam)", sarvam:true },
-    ...sorted.slice(0, 4).map(v => ({
-    id: "v:" + v.name, label: `${v.name} (${v.lang})`, voiceName: v.name, pitch: 1, rateMul: 1,
-  }))];
-  // Guaranteed-distinct variants on the best available base voice.
-  profiles.push(
-    { id: "aria-bright", label: "Aria Bright (warm, slightly higher)", voiceName: null, pitch: 1.15, rateMul: 1.02 },
-    { id: "aria-calm", label: "Aria Calm (natural, recommended)", voiceName: null, pitch: 0.97, rateMul: 0.96 },
-    { id: "aria-deep", label: "Aria Deep (lower, steady)", voiceName: null, pitch: 0.8, rateMul: 0.98 },
-  );
-  return profiles;
+  return [...vs].sort((a,b) => score(a)-score(b))[0];
+}
+function voiceProfiles() {
+  const uk = ukVoice();
+  return [...SARVAM_VOICES,
+    { id:"browser-en-gb", label:"English UK (browser)", voiceName: uk?.name || null, pitch:1, rateMul:1 }];
 }
 function currentProfile() {
   const ps = voiceProfiles();
-  // Back-compat: old saved value was a plain voice name.
+  // Old saved voices (Priya/Kavya/pitch variants) no longer exist -> Ishita.
   return ps.find(p => p.id === settings.voice)
-    || ps.find(p => p.voiceName === settings.voice)
-    || ps.find(p => p.id === "sarvam-priya") || ps[0];
+    || ps.find(p => p.id === "sarvam-ishita") || ps[0];
 }
 function fillVoices() {
   const ps = voiceProfiles();
@@ -110,6 +105,7 @@ function fillVoices() {
 }
 speechSynthesis.onvoiceschanged = fillVoices; fillVoices();
 function bestBaseVoice(text) {
+  const uk = ukVoice(); if (uk) return uk; // only browser voice we keep
   const vs = rawVoices(); if (!vs.length) return null;
   const devanagari = /[\u0900-\u097F]/.test(text);
   const female = v => /(neerja|heera|swara|kalpana|female|zira|aria|jenny|samantha|google)/i.test(v.name);
