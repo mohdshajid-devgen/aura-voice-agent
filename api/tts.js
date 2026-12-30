@@ -21,7 +21,7 @@ export default async function handler(req, res) {
         speaker: SPEAKERS[voice] || "priya",
         pace: Math.min(1.3, Math.max(0.7, Number(speed) || 1)),
         output_audio_codec: "mp3",
-        speech_sample_rate: 24000,
+        speech_sample_rate: 16000,
       }),
     });
     const data = await r.json().catch(() => ({}));
