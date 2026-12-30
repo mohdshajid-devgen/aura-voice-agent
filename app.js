@@ -126,15 +126,29 @@ function speakable(text) {
 }
 function stopVoice(){ speechSynthesis.cancel(); if(currentAudio){ try{currentAudio.pause(); currentAudio.src="";}catch{} currentAudio=null; } }
 async function speakSarvam(text, prof, mySeq, finish){
-  try{
-    const lang = /[\u0900-\u097F]/.test(text) || /\b(hai|kitna|mera|meri|kya|nahi|kar|do|batao|chahiye|aap|mujhe|order ka)\b/i.test(text) ? "hi-IN" : "en-IN";
+  // Sentence chunks: fetch/play the first chunk fast, prefetch the rest
+  // while it plays, so Aria starts speaking sooner (latency budget).
+  const lang = /[\u0900-\u097F]/.test(text) || /\b(hai|kitna|mera|meri|kya|nahi|kar|do|batao|chahiye|aap|mujhe|order ka)\b/i.test(text) ? "hi-IN" : "en-IN";
+  const chunks = speakable(text).match(/[^.!?।]+[.!?।]?/g)?.map(c=>c.trim()).filter(Boolean) || [text];
+  const fetchChunk = async (chunk) => {
     const r = await fetch("/api/tts",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({text:speakable(text),voice:prof.id,speed:settings.speed,language:lang})});
+      body:JSON.stringify({text:chunk,voice:prof.id,speed:settings.speed,language:lang})});
     if(!r.ok) throw new Error("tts "+r.status);
-    const d = await r.json(); if(mySeq!==speakSeq) return;
-    const audio = new Audio("data:audio/mp3;base64,"+d.audio); currentAudio=audio;
-    audio.onended = audio.onerror = ()=>{ currentAudio=null; finish(); };
-    await audio.play();
+    return (await r.json()).audio;
+  };
+  try{
+    const pending = chunks.map(fetchChunk);
+    for(const p of pending){
+      const audio64 = await p; if(mySeq!==speakSeq) return;
+      await new Promise((resolve,reject)=>{
+        const audio = new Audio("data:audio/mp3;base64,"+audio64); currentAudio=audio;
+        audio.onended = ()=>{ currentAudio=null; resolve(); };
+        audio.onerror = reject;
+        audio.play().catch(reject);
+      });
+      if(mySeq!==speakSeq) return;
+    }
+    finish();
   }catch(e){ if(mySeq===speakSeq) speakBrowser(text, prof, mySeq, finish); }
 }
 function speak(text, done) {
