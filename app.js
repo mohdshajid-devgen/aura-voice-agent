@@ -71,16 +71,21 @@ const tools = {
 function rawVoices() { return speechSynthesis.getVoices().filter(v => /^(en|hi)/i.test(v.lang)); }
 function voiceProfiles() {
   const vs = rawVoices();
-  const rank = v => (/en[-_]IN/i.test(v.lang) ? 0 : /hi/i.test(v.lang) ? 1 : /en/i.test(v.lang) ? 2 : 3);
+  const rank = v => { const n = v.name.toLowerCase();
+    let r = /en[-_]IN/i.test(v.lang) ? 0 : /hi/i.test(v.lang) ? 10 : /en/i.test(v.lang) ? 20 : 30;
+    if (/(neerja|heera|swara|kalpana|female|zira|aria|jenny|samantha)/.test(n)) r -= 4;
+    if (/(natural|neural|online|google)/.test(n)) r -= 3;
+    if (/(male|david|ravi|hemant|prabhat)/.test(n)) r += 5;
+    return r; };
   const sorted = [...vs].sort((a, b) => rank(a) - rank(b));
   const profiles = sorted.slice(0, 6).map(v => ({
     id: "v:" + v.name, label: `${v.name} (${v.lang})`, voiceName: v.name, pitch: 1, rateMul: 1,
   }));
   // Guaranteed-distinct variants on the best available base voice.
   profiles.push(
-    { id: "aria-bright", label: "Aria Bright (higher pitch)", voiceName: null, pitch: 1.4, rateMul: 1.03 },
-    { id: "aria-calm", label: "Aria Calm (soft, slower)", voiceName: null, pitch: 0.85, rateMul: 0.92 },
-    { id: "aria-deep", label: "Aria Deep (lower pitch)", voiceName: null, pitch: 0.6, rateMul: 0.97 },
+    { id: "aria-bright", label: "Aria Bright (warm, slightly higher)", voiceName: null, pitch: 1.15, rateMul: 1.02 },
+    { id: "aria-calm", label: "Aria Calm (natural, recommended)", voiceName: null, pitch: 0.97, rateMul: 0.96 },
+    { id: "aria-deep", label: "Aria Deep (lower, steady)", voiceName: null, pitch: 0.8, rateMul: 0.98 },
   );
   return profiles;
 }
@@ -88,7 +93,8 @@ function currentProfile() {
   const ps = voiceProfiles();
   // Back-compat: old saved value was a plain voice name.
   return ps.find(p => p.id === settings.voice)
-    || ps.find(p => p.voiceName === settings.voice) || ps[0];
+    || ps.find(p => p.voiceName === settings.voice)
+    || ps.find(p => p.id === "aria-calm") || ps[0];
 }
 function fillVoices() {
   const ps = voiceProfiles();
@@ -98,29 +104,46 @@ function fillVoices() {
   if (keep) sel.value = keep; // preserve the manager's choice, always
 }
 speechSynthesis.onvoiceschanged = fillVoices; fillVoices();
+function bestBaseVoice(text) {
+  const vs = rawVoices(); if (!vs.length) return null;
+  const devanagari = /[\u0900-\u097F]/.test(text);
+  const female = v => /(neerja|heera|swara|kalpana|female|zira|aria|jenny|samantha|google)/i.test(v.name);
+  const pick = pred => vs.filter(pred).sort((a,b) => (female(b)-female(a)))[0];
+  // Devanagari Hindi -> hi-IN voice; English/Hinglish (Roman) -> en-IN
+  // voice, which pronounces Roman Hindi far more naturally than hi-IN.
+  return (devanagari ? pick(v => /^hi/i.test(v.lang)) : pick(v => /en[-_]IN/i.test(v.lang)))
+    || pick(v => /^en/i.test(v.lang)) || pick(v => /^hi/i.test(v.lang)) || vs[0];
+}
+function speakable(text) {
+  return text.replace(/\*+/g, "").replace(/₹\s?([\d,]+)/g, "$1 rupees")
+    .replace(/\bRs\.?\s?([\d,]+)/g, "$1 rupees").replace(/%/g, " percent")
+    .replace(/ORD-(\d+)/gi, (m, d) => "order " + d.split("").join(" "));
+}
 function speak(text, done) {
   pauseRecog(); ariaSpeaking = true; const mySeq = ++speakSeq;
   lastAriaTexts = [...lastAriaTexts.slice(-2), text];
   speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
   const prof = currentProfile();
   const vs = rawVoices();
-  let v = prof?.voiceName ? vs.find(x => x.name === prof.voiceName) : null;
-  if (!v) { // pitch-variant profile: best base voice for the text's language
-    const hindi = /[\u0900-\u097F]/.test(text);
-    v = vs.find(x => hindi ? /^hi/i.test(x.lang) : /en[-_]IN/i.test(x.lang))
-      || vs.find(x => /^en/i.test(x.lang)) || vs[0] || null;
-  }
-  if (v) { u.voice = v; u.lang = v.lang; }
-  else u.lang = /[\u0900-\u097F]/.test(text) ? "hi-IN" : "en-IN";
-  u.pitch = prof?.pitch ?? 1;
-  u.rate = Math.min(2, Math.max(0.5, Number(settings.speed) * (prof?.rateMul ?? 1)));
+  // Sentence-by-sentence queue: natural pauses between sentences instead
+  // of one flat robotic run-on. Slight per-sentence rate easing.
+  const chunks = speakable(text).match(/[^.!?।]+[.!?।]?/g)?.map(c => c.trim()).filter(Boolean) || [text];
   setStatus("Speaking"); $("orb").className = "speaking";
-  let finished=false;
-  u.onend = u.onerror = () => { if(finished || mySeq !== speakSeq) return; finished=true; ariaSpeaking=false;
+  let remaining = chunks.length, finished = false;
+  const finish = () => { if (finished || mySeq !== speakSeq) return; finished = true; ariaSpeaking = false;
     $("orb").className = ""; if (call) setStatus("Listening"); else updateMic();
     done && done(); scheduleAutoListen(); };
-  speechSynthesis.speak(u);
+  chunks.forEach((chunk, i) => {
+    const u = new SpeechSynthesisUtterance(chunk);
+    let v = prof?.voiceName ? vs.find(x => x.name === prof.voiceName) : bestBaseVoice(chunk);
+    if (v) { u.voice = v; u.lang = v.lang; }
+    else u.lang = /[\u0900-\u097F]/.test(chunk) ? "hi-IN" : "en-IN";
+    u.pitch = prof?.pitch ?? 1;
+    u.rate = Math.min(2, Math.max(0.5, Number(settings.speed) * (prof?.rateMul ?? 1) * (i === 0 ? 1 : 0.99)));
+    u.onend = u.onerror = () => { if (--remaining <= 0) finish(); };
+    speechSynthesis.speak(u);
+  });
+  if (!chunks.length) finish();
 }
 
 // ---------- call flow ----------
