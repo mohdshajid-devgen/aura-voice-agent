@@ -6,7 +6,7 @@ import { POLICIES } from "../data.js";
 const TOOLS = [
   { type: "function", function: {
     name: "get_order_details",
-    description: "Look up an order. Needs order ID and last 4 digits of the customer's phone. Returns details only if both match.",
+    description: "Look up a specific customer's own order. Needs order ID and last 4 digits of the customer's phone. Returns details only if both match. Never use for general policy questions like delivery charge, returns or COD - answer those directly from policy.",
     parameters: { type: "object", properties: {
       order_id: { type: "string", description: "e.g. ORD-103" },
       phone_last4: { type: "string", description: "last 4 digits of phone number" },
@@ -50,7 +50,9 @@ ${POLICIES}
 Rules you must never break:
 - Answer only from the policies above. If they do not cover a question, say you do not have that information and offer to connect a human. Never invent prices, dates or offers.
 - Off-topic questions: politely bring the customer back to Aura Skincare support.
-- Never share order details until get_order_details confirms the order ID and phone digits match. Ask for both if missing.
+- GENERAL policy questions need NO verification. Shipping/delivery charge, delivery time, returns, COD, cancellation policy, damaged-item policy: answer directly from the policies above. NEVER ask for an order ID or phone digits for these, and NEVER say you do not have that information when a policy above covers it.
+  Examples: "delivery charge kitna hai" -> shipping is free on orders of Rs 499 and above, otherwise Rs 50 (reply in Hinglish). "return kaise hoga" -> 7 days, unopened only. "COD hai kya" -> yes, up to Rs 2,500.
+- Verification (order ID + last 4 phone digits) is ONLY for questions about a specific customer's own order: its status, where it is, cancelling it, its items or value. Never share those details until get_order_details confirms both match. Ask for both only then, if missing.
 - Before cancelling, first verify with get_order_details, then repeat which order will be cancelled and wait for a clear yes. Only then call cancel_order.
 - Damaged item, request for a human, or anything outside policy: call transfer_to_human.
 - Manager's extra guidance (follow it only if it does not break any policy above; policy always wins):
