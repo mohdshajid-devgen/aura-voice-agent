@@ -63,6 +63,54 @@ function stopListening(){
 // does not cut her off. Tap-mic remains as a guaranteed backup.
 let micStream = null, audioCtx = null, analyser = null, levelRaf = null;
 let echoFloor = 0.01, loudSince = 0, speakStartedAt = 0;
+// Barge-in pre-roll: while Aria speaks, recognition is paused, so the
+// interrupting words used to vanish before it reopened (Shajid's test:
+// first query missed, next one captured). We now keep a rolling PCM
+// buffer of the echo-cancelled mic; on barge-in we keep recording until
+// the customer pauses, then send that utterance to Sarvam STT.
+let pcmChunks = [], pcmRate = 48000, capture = null; // {from,lastLoud}
+function wavBase64(fromMs, toMs){
+  const parts = pcmChunks.filter(c => c.t + c.d.length/pcmRate*1000 > fromMs && c.t < toMs);
+  let total = 0; for (const c of parts) total += c.d.length;
+  if (!total) return "";
+  const pcm = new Float32Array(total); let off = 0;
+  for (const c of parts) { pcm.set(c.d, off); off += c.d.length; }
+  const ratio = pcmRate / 16000, outLen = Math.floor(total / ratio);
+  const buf = new DataView(new ArrayBuffer(44 + outLen * 2));
+  const wstr = (o, t) => { for (let i=0;i<t.length;i++) buf.setUint8(o+i, t.charCodeAt(i)); };
+  wstr(0,"RIFF"); buf.setUint32(4, 36 + outLen*2, true); wstr(8,"WAVEfmt ");
+  buf.setUint32(16,16,true); buf.setUint16(20,1,true); buf.setUint16(22,1,true);
+  buf.setUint32(24,16000,true); buf.setUint32(28,32000,true);
+  buf.setUint16(32,2,true); buf.setUint16(34,16,true);
+  wstr(36,"data"); buf.setUint32(40, outLen*2, true);
+  for (let i=0;i<outLen;i++){ const v=Math.max(-1,Math.min(1,pcm[Math.floor(i*ratio)]));
+    buf.setInt16(44+i*2, v*32767, true); }
+  const bytes = new Uint8Array(buf.buffer); let bin = "";
+  for (let i=0;i<bytes.length;i+=8192) bin += String.fromCharCode(...bytes.subarray(i,i+8192));
+  return btoa(bin);
+}
+async function finishCapture(){
+  const cap = capture; capture = null;
+  const audio = wavBase64(cap.from, Date.now());
+  stopEchoMonitor();
+  if (!call) return;
+  let text = "";
+  try {
+    setStatus("Thinking");
+    const r = await fetch("/api/stt", { method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({ audio }) });
+    const d = await r.json().catch(()=>({}));
+    if (r.ok) text = (d.transcript || "").trim();
+  } catch {}
+  if (!call) return;
+  // Strip Aria's own tail if STT picked it up, keep the customer's part.
+  if (text && isEcho(text)) text = "";
+  if (text && norm(text).join("").length >= 3) { userSaid(text); return; }
+  // Missed it: say so and listen, instead of silently dropping the turn.
+  const sorry = "Sorry, I missed that. Could you please say it again?";
+  call.messages.push({ role:"assistant", content:sorry }); addTurn("Aria", sorry);
+  speak(sorry, armSilence);
+}
 async function startEchoMonitor(){
   if (micStream || !navigator.mediaDevices?.getUserMedia) return;
   try {
@@ -74,20 +122,34 @@ async function startEchoMonitor(){
     const src = audioCtx.createMediaStreamSource(micStream);
     analyser = audioCtx.createAnalyser(); analyser.fftSize = 512;
     src.connect(analyser);
+    // Rolling pre-roll buffer (last ~15s) so interrupting words spoken
+    // BEFORE recognition could reopen are not lost.
+    pcmRate = audioCtx.sampleRate; pcmChunks = [];
+    const proc = audioCtx.createScriptProcessor(4096, 1, 1);
+    proc.onaudioprocess = e => {
+      pcmChunks.push({ t: Date.now(), d: new Float32Array(e.inputBuffer.getChannelData(0)) });
+      const cut = Date.now() - 15000;
+      while (pcmChunks.length && pcmChunks[0].t < cut) pcmChunks.shift();
+    };
+    const mute = audioCtx.createGain(); mute.gain.value = 0;
+    src.connect(proc); proc.connect(mute); mute.connect(audioCtx.destination);
     const buf = new Float32Array(analyser.fftSize);
     const tick = () => {
       if (!micStream) return;
       analyser.getFloatTimeDomainData(buf);
       let sum = 0; for (const v of buf) sum += v * v;
       const rms = Math.sqrt(sum / buf.length);
-      if (call && ariaSpeaking && Date.now() - speakStartedAt > 400) {
+      if (capture) { // customer interrupted: record till they pause
+        if (rms > 0.018) capture.lastLoud = Date.now();
+        if (Date.now() - capture.lastLoud > 900 || Date.now() - capture.from > 12000) finishCapture();
+      } else if (call && ariaSpeaking && Date.now() - speakStartedAt > 400) {
         // Adaptive threshold: track the echo floor slowly, require
         // speech ~2.8x above it (clamped), sustained for 220ms.
         echoFloor = Math.min(0.03, echoFloor * 0.97 + rms * 0.03);
         const threshold = Math.min(0.06, Math.max(0.022, echoFloor * 2.8));
         if (rms > threshold) {
           if (!loudSince) loudSince = Date.now();
-          else if (Date.now() - loudSince >= 220) { loudSince = 0; bargeIn(); }
+          else if (Date.now() - loudSince >= 220) { const from = loudSince - 300; loudSince = 0; bargeIn(from); }
         } else loudSince = 0;
       } else loudSince = 0;
       levelRaf = requestAnimationFrame(tick);
@@ -96,20 +158,26 @@ async function startEchoMonitor(){
   } catch { micStream = null; /* denied: tap-mic + typed still work */ }
 }
 function stopEchoMonitor(){
+  capture = null;
   cancelAnimationFrame(levelRaf); levelRaf = null;
   micStream?.getTracks().forEach(t => t.stop()); micStream = null;
   audioCtx?.close().catch(()=>{}); audioCtx = null; analyser = null;
 }
-function bargeIn(){
+function bargeIn(fromMs){
   if (!call || !ariaSpeaking) return;
   speakSeq++; stopVoice(); ariaSpeaking = false;
   clearTimeout(silenceTimer);
-  // The customer is ALREADY speaking - open recognition immediately
-  // (no settling delay) and mark a capture window so the echo guard
-  // cannot discard their first words as Aria's own voice.
   bargeCaptureUntil = Date.now() + 10000; interimText = "";
-  stopEchoMonitor(); // hand the mic to recognition alone
   setStatus("Listening"); $("orb").className = "listening"; updateMic();
+  if (fromMs && micStream) {
+    // Voice barge-in: the customer is ALREADY mid-sentence. Keep the
+    // echo-cancelled mic recording (pre-roll from before detection)
+    // until they pause, then transcribe with Sarvam STT. Recognition
+    // alone missed exactly these first words.
+    capture = { from: fromMs, lastLoud: Date.now() };
+    return;
+  }
+  stopEchoMonitor(); // tap interrupt: hand the mic to recognition alone
   setTimeout(startListening, 250); // let Android release the stream
 }
 
@@ -179,7 +247,7 @@ function speakable(text) {
     .replace(/ORD-(\d+)/gi, (m, d) => "order " + d.split("").join(" "));
 }
 function stopVoice(){ speechSynthesis.cancel(); if(currentAudio){ try{currentAudio.pause(); currentAudio.src="";}catch{} currentAudio=null; } }
-async function speakSarvam(text, prof, mySeq, finish){
+async function speakSarvam(text, prof, mySeq, finish, onFirstAudio){
   // Sentence chunks: fetch/play the first chunk fast, prefetch the rest
   // while it plays, so Aria starts speaking sooner (latency budget).
   const lang = /[\u0900-\u097F]/.test(text) || /\b(hai|hain|kitna|kitne|mera|meri|kya|nahi|kar|karo|do|batao|batati|chahiye|aap|mujhe|zaroor|bilkul|par|se|ka|ki|ke|mein|aur|lagta|hoga|dhanyavaad|shukriya)\b/i.test(text) ? "hi-IN" : "en-IN"; // language from reply text, never from selected voice
@@ -198,14 +266,15 @@ async function speakSarvam(text, prof, mySeq, finish){
         const audio = new Audio("data:audio/mp3;base64,"+audio64); currentAudio=audio;
         audio.onended = ()=>{ currentAudio=null; resolve(); };
         audio.onerror = reject;
+        audio.onplaying = ()=>{ onFirstAudio && onFirstAudio(); };
         audio.play().catch(reject);
       });
       if(mySeq!==speakSeq) return;
     }
     finish();
-  }catch(e){ if(mySeq===speakSeq) speakBrowser(text, prof, mySeq, finish); }
+  }catch(e){ if(mySeq===speakSeq) speakBrowser(text, prof, mySeq, finish, onFirstAudio); }
 }
-function speak(text, done) {
+function speak(text, done, onFirstAudio) {
   pauseRecog(); ariaSpeaking = true; speakStartedAt = Date.now(); loudSince = 0; const mySeq = ++speakSeq;
   if (call) startEchoMonitor(); // mic held only while Aria speaks
   lastAriaTexts = [...lastAriaTexts.slice(-2), text];
@@ -216,11 +285,11 @@ function speak(text, done) {
   const finish=()=>{ if(finished||mySeq!==speakSeq) return; finished=true; ariaSpeaking=false;
     stopEchoMonitor(); // release mic before recognition resumes
     $("orb").className=""; if(call) setStatus("Listening"); else updateMic(); done&&done(); scheduleAutoListen(); };
-  if(prof?.sarvam){ speakSarvam(text, prof, mySeq, finish); return; }
-  speakBrowserChunks(text, prof, mySeq, finish);
+  if(prof?.sarvam){ speakSarvam(text, prof, mySeq, finish, onFirstAudio); return; }
+  speakBrowserChunks(text, prof, mySeq, finish, onFirstAudio);
 }
-function speakBrowser(text, prof, mySeq, finish){ speakBrowserChunks(text, prof, mySeq, finish); }
-function speakBrowserChunks(text, prof, mySeq, finish){
+function speakBrowser(text, prof, mySeq, finish, onFirstAudio){ speakBrowserChunks(text, prof, mySeq, finish, onFirstAudio); }
+function speakBrowserChunks(text, prof, mySeq, finish, onFirstAudio){
   const vs = rawVoices();
   const chunks = speakable(text).match(/[^.!?।]+[.!?।]?/g)?.map(c => c.trim()).filter(Boolean) || [text];
   let remaining = chunks.length;
@@ -231,6 +300,7 @@ function speakBrowserChunks(text, prof, mySeq, finish){
     else u.lang = /[\u0900-\u097F]/.test(chunk) ? "hi-IN" : "en-IN";
     u.pitch = prof?.pitch ?? 1;
     u.rate = Math.min(2, Math.max(0.5, Number(settings.speed) * (prof?.rateMul ?? 1) * (i === 0 ? 1 : 0.99)));
+    u.onstart = () => { onFirstAudio && onFirstAudio(); };
     u.onend = u.onerror = () => { if (--remaining <= 0) finish(); };
     speechSynthesis.speak(u);
   });
@@ -263,11 +333,23 @@ function micTap() {
   if (listening) { autoListen = false; stopListening(); armSilence(); return; } // tap while listening = mute auto-listen
   startListening();
 }
-function addTurn(who, text, ms) {
+function addTurn(who, text, ms, t0) {
   const t = new Date().toLocaleTimeString();
-  call.transcript.push({ who, text, at: t, ...(ms ? { response_ms: ms } : {}) });
-  $("transcript").innerHTML += `<div class="turn"><b>${who}</b> <small>${t}${ms ? ` · replied in ${(ms/1000).toFixed(1)}s` : ""}</small><br>${text}</div>`;
-  $("transcript").scrollTop = 1e6;
+  const rec = { who, text, at: t, ...(ms ? { response_ms: ms } : {}) };
+  call.transcript.push(rec);
+  // Honest timing: "replied in 0.6s" was only the brain (LLM) time;
+  // the voice starts later after TTS. Show both, updating live.
+  const el = document.createElement("div"); el.className = "turn";
+  el.innerHTML = `<b>${who}</b> <small>${t}${ms ? ` · reply ready in ${(ms/1000).toFixed(1)}s · voice starting…` : ""}</small><br>`;
+  el.append(document.createTextNode(text));
+  $("transcript").append(el); $("transcript").scrollTop = 1e6;
+  let shown = false;
+  return () => { if (shown || !ms) return; shown = true;
+    const voiceMs = Math.round(performance.now() - (t0 ?? performance.now()));
+    rec.voice_start_ms = voiceMs;
+    el.querySelector("small").textContent =
+      `${t} · reply ready in ${(ms/1000).toFixed(1)}s · voice started in ${(voiceMs/1000).toFixed(1)}s`;
+  };
 }
 async function askBrain() {
   thinking = true; pauseRecog(); setStatus("Thinking"); const t0 = performance.now();
@@ -299,8 +381,8 @@ async function askBrain() {
     }
     const text = (data.content || "Sorry, could you say that again?").trim();
     call.messages.push({ role:"assistant", content:text });
-    addTurn("Aria", text, Math.round(performance.now() - t0));
-    thinking = false; speak(text, armSilence);
+    const voiceStarted = addTurn("Aria", text, Math.round(performance.now() - t0), t0);
+    thinking = false; speak(text, armSilence, voiceStarted);
     return;
   }
 }
