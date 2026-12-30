@@ -32,7 +32,7 @@ const TOOLS = [
 function detectLang(messages){
   const last=[...messages].reverse().find(m=>m.role==="user")?.content||"";
   if(/[\u0900-\u097F]/.test(last)) return "hindi";
-  const hinglish=/\b(hai|hain|kitna|kitne|kya|mera|meri|mujhe|aap|nahi|batao|chahiye|karna|karo|do|hoga|wala|wali|kab|kaise|kyun|accha|theek|dhanyavaad|shukriya)\b/i;
+  const hinglish=/\b(hai|hain|kitna|kitne|kya|mera|meri|mujhe|aap|nahi|batao|bataiye|batana|chahiye|karna|karo|hoga|wala|wali|kab|kaise|kyun|accha|theek|dhanyavaad|shukriya|milega|aayega|lagega)\b/i;
   return hinglish.test(last) ? "hinglish" : "english";
 }
 function systemPrompt(s, messages=[]) {
@@ -113,9 +113,37 @@ export default async function handler(req, res) {
       await new Promise(done => setTimeout(done, 7000));
       r = await callModel();
     }
-    const data = await r.json();
+    let data = await r.json();
     if (!r.ok) return res.status(502).json({ error: "The voice service is busy right now. Please try again in a few seconds." });
-    const msg = data.choices?.[0]?.message || {};
+    let msg = data.choices?.[0]?.message || {};
+    // Language guard (voice-independent): a Hinglish/Hindi customer must
+    // never get a full-English reply (seen once with Roopa selected -
+    // voice does not reach this API, it was a model slip). If it happens,
+    // ask once more with an explicit correction. Tool calls pass through.
+    const want = settings.language === "auto" || !settings.language ? detectLang(messages) : settings.language;
+    const reply = msg.content || "";
+    const hinglishMarkers = /\b(hai|hain|aap|mujhe|mera|meri|nahi|chahiye|zaroor|bilkul|par|se|ka|ki|ke|mein|aur|lagta|hoga|dhanyavaad|shukriya|batati|samajh)\b/i;
+    const wrongLang = !msg.tool_calls?.length && reply &&
+      ((want === "hinglish" && !hinglishMarkers.test(reply)) ||
+       (want === "hindi" || want === "hi") && !/[\u0900-\u097F]/.test(reply));
+    if (wrongLang) {
+      const fix = want === "hinglish"
+        ? "Your last reply was in English, but the customer is speaking Hinglish. Rewrite the same answer fully in Hinglish (Hindi in Roman letters), keeping the same tone and facts. No full English sentences."
+        : "Your last reply was not in Hindi. Rewrite the same answer fully in Hindi (Devanagari), keeping the same tone and facts.";
+      const r2 = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+        body: JSON.stringify({
+          model: process.env.GROQ_MODEL || "openai/gpt-oss-20b",
+          temperature: 0.4, max_tokens: 600, reasoning_effort: "low",
+          messages: [{ role: "system", content: systemPrompt(settings, messages) }, ...messages,
+            { role: "assistant", content: reply }, { role: "user", content: fix }],
+        }),
+      });
+      const d2 = await r2.json().catch(() => ({}));
+      const m2 = d2.choices?.[0]?.message;
+      if (r2.ok && m2?.content) msg = m2;
+    }
     return res.status(200).json({ content: msg.content || "", tool_calls: msg.tool_calls || [] });
   } catch (e) {
     return res.status(502).json({ error: "Could not reach the model provider. Please try again." });
