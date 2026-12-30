@@ -67,8 +67,10 @@ export default async function handler(req, res) {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
       body: JSON.stringify({
-        model: process.env.GROQ_MODEL || "llama-3.1-8b-instant",
-        temperature: 0.4, max_tokens: 220,
+        // llama-3.1-8b-instant was retired on Groq free tier (Aug 2026);
+        // gpt-oss-20b is Groq's recommended fast replacement.
+        model: process.env.GROQ_MODEL || "openai/gpt-oss-20b",
+        temperature: 0.4, max_tokens: 600, reasoning_effort: "low",
         messages: [{ role: "system", content: systemPrompt(settings) }, ...messages],
         tools: TOOLS, tool_choice: "auto",
       }),
