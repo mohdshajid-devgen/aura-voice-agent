@@ -18,3 +18,10 @@ pre{white-space:pre-wrap;background:#0b1118;padding:14px;border-radius:12px;over
 @media(max-width:800px){main{grid-template-columns:1fr}}
 
 .typed-row input{flex:1;margin:0}.typed-row button{flex:0 0 auto}#orb{cursor:pointer}
+.mic-wrap{display:flex;flex-direction:column;align-items:center;gap:8px;margin:14px 0 4px}
+#micBtn{width:72px;height:72px;border-radius:50%;background:#2563eb;color:#fff;display:grid;place-items:center;padding:0;box-shadow:0 6px 18px rgba(37,99,235,.45);transition:transform .15s,background .15s}
+#micBtn:active{transform:scale(.94)}
+#micBtn.listening{background:#059669;box-shadow:0 0 0 0 rgba(5,150,105,.55);animation:micpulse 1.4s infinite}
+#micBtn.interrupt{background:#d97706;box-shadow:0 6px 18px rgba(217,119,6,.5)}
+@keyframes micpulse{0%{box-shadow:0 0 0 0 rgba(5,150,105,.55)}70%{box-shadow:0 0 0 16px rgba(5,150,105,0)}100%{box-shadow:0 0 0 0 rgba(5,150,105,0)}}
+#micLabel{color:#b9c8d6;font-size:14px}
