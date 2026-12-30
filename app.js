@@ -8,6 +8,14 @@ let orders = store.get("aria_orders", null) || structuredClone(SAMPLE_ORDERS);
 let settings = store.get("aria_settings", { speed:1, tone:"Friendly", voice:"", language:"auto", replyLength:"Short", customInstructions:"" });
 let history = store.get("aria_history", []);
 let call = null, recog = null, silenceTimer = null, checkedIn = false;
+let ariaSpeaking = false, speakSeq = 0, lastAriaTexts = [], recogWanted = false;
+const norm = t => t.toLowerCase().replace(/[^a-z0-9\u0900-\u097F ]/g," ").split(/\s+/).filter(w=>w.length>2);
+function isEcho(text){ const a=new Set(norm(text)); if(a.size<3) return false;
+  return lastAriaTexts.some(prev=>{ const b=norm(prev); if(!b.length) return false;
+    const hit=b.filter(w=>a.has(w)).length; return hit/Math.min(a.size,b.length) > 0.55; }); }
+function pauseRecog(){ recogWanted=false; try{ recog && recog.abort(); }catch{} }
+function resumeRecog(){ if(!call || ariaSpeaking || !recog) return; recogWanted=true;
+  setTimeout(()=>{ if(call && !ariaSpeaking && recogWanted) try{ recog.start(); }catch{} }, 400); }
 
 // ---------- tools: rules live in code ----------
 function findOrder(id, phone) {
@@ -44,12 +52,17 @@ function fillVoices() {
 }
 speechSynthesis.onvoiceschanged = fillVoices; fillVoices();
 function speak(text, done) {
+  pauseRecog(); ariaSpeaking = true; const mySeq = ++speakSeq;
+  lastAriaTexts = [...lastAriaTexts.slice(-2), text];
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   u.rate = Number(settings.speed); u.lang = /[\u0900-\u097F]/.test(text) ? "hi-IN" : "en-IN";
   const v = voices().find(x => x.name === settings.voice); if (v) u.voice = v;
   setStatus("Speaking"); $("orb").className = "speaking";
-  u.onend = u.onerror = () => { $("orb").className = call ? "listening" : ""; if (call) setStatus("Listening"); done && done(); };
+  let finished=false;
+  u.onend = u.onerror = () => { if(finished || mySeq !== speakSeq) return; finished=true; ariaSpeaking=false;
+    $("orb").className = call ? "listening" : ""; if (call) setStatus("Listening");
+    resumeRecog(); done && done(); };
   speechSynthesis.speak(u);
 }
 
@@ -73,7 +86,7 @@ async function askBrain() {
     } catch (e) {
       $("error").textContent = "⚠️ " + e.message;
       addTurn("Aria", "Sorry, I am having a technical problem. Please try again in a moment.");
-      speak("Sorry, I am having a technical problem. Please try again in a moment.");
+      speak("Sorry, I am having a technical problem. Please try again in a moment.", armSilence);
       return;
     }
     if (data.tool_calls?.length) {
@@ -90,12 +103,13 @@ async function askBrain() {
     const text = (data.content || "Sorry, could you say that again?").trim();
     call.messages.push({ role:"assistant", content:text });
     addTurn("Aria", text, Math.round(performance.now() - t0));
-    speak(text); armSilence();
+    speak(text, armSilence);
     return;
   }
 }
-function userSaid(text) {
+function userSaid(text, typed=false) {
   if (!call || !text.trim()) return;
+  if (!typed && (ariaSpeaking || isEcho(text))) return; // her own voice, ignore
   checkedIn = false; $("error").textContent = "";
   addTurn("Customer", text);
   call.messages.push({ role:"user", content:text });
@@ -113,28 +127,28 @@ function armSilence() {
       speak("Thank you for calling Aura Skincare. Goodbye!", endCall); }
   }, 12000);
 }
-function startCall() {
+function startCall(opts={}) {
   call = { id:"CALL-" + String(history.length + 1).padStart(4,"0"), started:new Date(),
     messages:[], transcript:[], toolsUsed:[], handedOff:false, orderId:null, verified:false };
   $("transcript").innerHTML = ""; $("handoff").hidden = true; $("error").textContent = "";
-  $("startBtn").disabled = true; $("endBtn").disabled = false; $("typed").disabled = false;
+  $("startBtn").disabled = true; $("endBtn").disabled = false;
   const greet = "Hello, thank you for calling Aura Skincare. I am Aria. How can I help you today?";
-  call.messages.push({ role:"assistant", content:greet }); addTurn("Aria", greet); speak(greet);
+  call.messages.push({ role:"assistant", content:greet }); addTurn("Aria", greet); if(!opts.silent) speak(greet, armSilence);
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { $("error").textContent = "⚠️ Speech recognition needs Chrome. You can type below instead."; return; }
   recog = new SR(); recog.continuous = true; recog.interimResults = false;
   recog.lang = settings.language === "hi" ? "hi-IN" : "en-IN";
-  recog.onresult = e => { const r = e.results[e.results.length-1];
+  recog.onresult = e => { if (ariaSpeaking) return; const r = e.results[e.results.length-1];
     if (r.isFinal && r[0].confidence > 0.35) userSaid(r[0].transcript); };
   recog.onerror = e => { if (e.error === "not-allowed")
     $("error").textContent = "⚠️ Microphone is blocked. Allow it in the browser, or type below."; };
-  recog.onend = () => { if (call) try { recog.start(); } catch {} };
-  try { recog.start(); } catch {}
-  setStatus("Listening"); $("orb").className = "listening"; armSilence();
+  recog.onend = () => { if (call && recogWanted && !ariaSpeaking) try { recog.start(); } catch {} };
+  recogWanted = true; if (!ariaSpeaking) try { recog.start(); } catch {}
+  setStatus("Listening"); $("orb").className = "listening"; if (opts.silent) armSilence();
 }
 function endCall() {
   if (!call) return;
-  clearTimeout(silenceTimer); speechSynthesis.cancel();
+  clearTimeout(silenceTimer); ariaSpeaking=false; recogWanted=false; speechSynthesis.cancel();
   try { recog && recog.stop(); } catch {}
   const intents = call.toolsUsed.includes("cancel_order") ? "CANCEL_ORDER"
     : call.handedOff ? "HUMAN_HANDOFF" : call.toolsUsed.length ? "ORDER_STATUS" : "GENERAL_QUERY";
@@ -147,7 +161,7 @@ function endCall() {
     transcript:call.transcript };
   history.unshift(record); store.set("aria_history", history);
   call = null; setStatus("Ready"); $("orb").className = "";
-  $("startBtn").disabled = false; $("endBtn").disabled = true; $("typed").disabled = true;
+  $("startBtn").disabled = false; $("endBtn").disabled = true;
   renderHistory(); $("record").textContent = JSON.stringify(record, null, 2);
 }
 
@@ -186,6 +200,10 @@ function renderHistory() {
     $("record").textContent = JSON.stringify(history[el.dataset.i], null, 2));
 }
 $("startBtn").onclick = startCall; $("endBtn").onclick = endCall;
-$("typed").onkeydown = e => { if (e.key === "Enter") { userSaid(e.target.value); e.target.value = ""; } };
+function sendTyped(){ const v=$("typed").value.trim(); if(!v) return; $("typed").value="";
+  if(!call) startCall({silent:true}); userSaid(v, true); }
+$("typed").onkeydown = e => { if (e.key === "Enter") sendTyped(); };
+$("sendBtn").onclick = sendTyped;
+$("orb").onclick = () => { if (ariaSpeaking) { speakSeq++; speechSynthesis.cancel(); ariaSpeaking=false; setStatus("Listening"); resumeRecog(); } };
 $("resetData").onclick = () => { orders = structuredClone(SAMPLE_ORDERS); store.set("aria_orders", orders); renderOrders(); };
 bindSettings(); renderOrders(); renderHistory();
