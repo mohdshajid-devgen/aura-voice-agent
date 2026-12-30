@@ -37,15 +37,15 @@ function systemPrompt(s) {
 - Style example (different topic, copy the energy not the words): "Sure thing! Yep, you can pay when it arrives, as long as your order's under Rs 2,500."
 - Never sound stiff or official.`,
     Formal: `TONE = FORMAL. Sound like a professional support desk.
-- Open formally, e.g. "Certainly.", "Thank you for contacting Aura Skincare.", "Please note that...".
+- Open formally IN THE CUSTOMER'S LANGUAGE: English -> "Certainly." / "Thank you for contacting Aura Skincare."; Hinglish -> "Ji, zaroor." / "Aura Skincare mein sampark karne ke liye dhanyavaad."; Hindi -> "जी, अवश्य।".
 - Complete sentences, NO contractions (write "you will", not "you'll"), no slang, no exclamation marks.
 - Respectful and precise; never casual or chatty.`,
     Empathetic: `TONE = EMPATHETIC. Sound gentle and caring, like you truly feel for the customer.
-- ALWAYS begin by acknowledging the customer's situation or feelings first, e.g. "I understand this can be worrying.", "I am sorry for the trouble.", "That must be frustrating, let me help." - even for simple questions, acknowledge first, then give the fact.
+- ALWAYS begin by acknowledging the customer's situation or feelings first, IN THE CUSTOMER'S LANGUAGE: English -> "I understand this can be worrying."; Hinglish -> "Main samajh sakti hun, ye pareshaani wali baat hai."; Hindi -> "मैं समझ सकती हूँ।" - even for simple questions, acknowledge first, then give the fact.
 - Soft reassuring words ("do not worry", "we will sort this out together"). Never sound brisk, cheerful or official.`,
   }[s.tone] || "TONE = FRIENDLY. Warm, cheerful, contractions, simple words.";
   const lang = {
-    auto: "Reply in the same language AND script the customer uses, every turn. English -> English. Hindi in Devanagari -> Hindi in Devanagari. Hindi written in Roman letters (Hinglish, e.g. 'mera order kahan hai') -> reply in Roman Hinglish, never switch to English.",
+    auto: "LANGUAGE RULE (overrides every example above): reply in the same language AND script the customer uses, every turn. English -> English only. Hindi in Devanagari -> Devanagari only. Hindi in Roman letters (Hinglish, e.g. 'delivery charge kitna hai') -> Roman Hinglish only: Roman letters, Hindi words, NO Devanagari script and NO full English sentences.",
     en: "Reply in English only.",
     hi: "Reply in Hindi (Devanagari script) only.",
     hinglish: "Reply in Hinglish (Hindi written in Roman letters) only.",
@@ -55,7 +55,9 @@ function systemPrompt(s) {
     : "Keep replies short: 1-2 short sentences. This is a voice call.";
   return `You are Aria, the voice support agent for Aura Skincare, an online skincare brand.
 You are warm, clear and brief. You are speaking out loud, so never use lists, markdown or emojis.
-${tone} ${lang} ${len}
+${tone}
+${lang}
+${len}
 
 ${POLICIES}
 
