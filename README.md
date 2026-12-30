@@ -41,10 +41,25 @@ Ishita (default), Ritu, Suhani and Roopa, each with preview;
 speed = pace, key only in the SARVAM_API_KEY server env var). If that
 key is missing or Sarvam is down, Aria automatically falls back to a
 browser voice, so the evaluator
-link always works with no setup. Known limit: on a phone
-speaker the mic can hear Aria herself, so recognition pauses while she
-speaks and auto-resumes after a short delay, ignoring transcripts that
-match her last words; tapping the mic interrupts her instantly.
+link always works with no setup.
+
+## Challenge we faced and how we overcame it (draft)
+
+**Echo loop.** On the first phone test Aria heard her own voice through
+the speaker, treated it as the customer, and kept replying to herself;
+the real customer was never heard. **First fix:** recognition pauses
+while she speaks and auto-resumes after a short delay, transcripts
+matching her last words are ignored, and tapping the mic interrupts her
+instantly — reliable, but interruption needed a tap. **Then:** we
+researched how Vapi/Retell/LiveKit handle barge-in (echo cancellation +
+voice-activity threshold above the echo floor; Sarvam leaves interruption
+to the client) and implemented that: the mic opens with
+`echoCancellation`/`noiseSuppression`/`autoGainControl`, its level is
+watched while Aria speaks, and sustained speech (~220ms) well above the
+measured echo floor stops her and starts listening, while light
+background noise does not cut her off. Tap-mic stays as backup. Honest
+limit: phone-speaker echo is the hardest case, so this needs real-phone
+testing; earphones make it much easier.
 
 ## Status
 
