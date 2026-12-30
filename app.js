@@ -9,19 +9,27 @@ let settings = store.get("aria_settings", { speed:1, tone:"Friendly", voice:"", 
 let history = store.get("aria_history", []);
 let call = null, recog = null, silenceTimer = null, checkedIn = false;
 let ariaSpeaking = false, speakSeq = 0, lastAriaTexts = [], recogWanted = false;
-let listening = false, userHasSpoken = false; // push-to-talk: mic only on user's tap
+let listening = false, userHasSpoken = false, thinking = false, lastSpeechAt = 0;
+// Natural call (PDF): no button press per turn. Recognition is paused
+// while Aria speaks, then auto-resumes after a short echo-settling delay.
+let autoListen = true, resumeTimer = null;
 const norm = t => t.toLowerCase().replace(/[^a-z0-9\u0900-\u097F ]/g," ").split(/\s+/).filter(w=>w.length>2);
 function isEcho(text){ const a=new Set(norm(text)); if(a.size<3) return false;
   return lastAriaTexts.some(prev=>{ const b=norm(prev); if(!b.length) return false;
-    const hit=b.filter(w=>a.has(w)).length; return hit/Math.min(a.size,b.length) > 0.55; }); }
-function pauseRecog(){ recogWanted=false; listening=false; try{ recog && recog.abort(); }catch{} }
-// Push-to-talk: recognition starts ONLY from a mic tap, never automatically
-// after Aria finishes speaking (that auto-on surprised the customer and
-// fed her own voice back). One tap = one utterance.
+    const hit=b.filter(w=>a.has(w)).length; return hit/Math.min(a.size,b.length) > 0.45; }); }
+function pauseRecog(){ recogWanted=false; listening=false; clearTimeout(resumeTimer); try{ recog && recog.abort(); }catch{} }
+function scheduleAutoListen(delay=650){
+  clearTimeout(resumeTimer);
+  if(!call || !autoListen || ariaSpeaking || thinking) return;
+  resumeTimer=setTimeout(()=>{ if(call && autoListen && !ariaSpeaking && !thinking
+    && document.activeElement !== $("typed")) startListening(); }, delay);
+}
+// Auto-listen after Aria finishes (natural call), echo-safe: recognition
+// never runs while she speaks, resumes after a delay, and transcripts
+// matching her last words are ignored in userSaid/isEcho.
 function startListening(){
   if(!call || ariaSpeaking) return;
   if(!recog){ $("error").textContent = "⚠️ Speech recognition needs Chrome. You can type below instead."; return; }
-  clearTimeout(silenceTimer);
   recogWanted=true; listening=true; setStatus("Listening"); $("orb").className="listening";
   try{ recog.start(); }catch{}
 }
@@ -110,9 +118,8 @@ function speak(text, done) {
   setStatus("Speaking"); $("orb").className = "speaking";
   let finished=false;
   u.onend = u.onerror = () => { if(finished || mySeq !== speakSeq) return; finished=true; ariaSpeaking=false;
-    // Mic does NOT auto-open here. It is the customer's turn; they tap mic.
-    $("orb").className = ""; if (call) setStatus("Your turn"); else updateMic();
-    done && done(); };
+    $("orb").className = ""; if (call) setStatus("Listening"); else updateMic();
+    done && done(); scheduleAutoListen(); };
   speechSynthesis.speak(u);
 }
 
@@ -129,21 +136,22 @@ function updateMic() {
   const btn = $("micBtn"), label = $("micLabel"); if (!btn) return;
   btn.className = ariaSpeaking ? "interrupt" : (listening ? "listening" : "");
   label.textContent = ariaSpeaking ? "Tap mic to interrupt Aria"
-    : listening ? "Listening — speak now (tap again to stop)"
-    : call ? "Your turn — tap mic and speak" : "Tap mic to talk";
+    : listening ? "Listening — speak now (tap mic to mute)"
+    : call ? "Your turn — just speak, or tap mic" : "Tap mic to talk";
 }
 // Push-to-talk: mic opens only on tap. While Aria speaks, tap stops her
 // and starts listening (echo guard stays: recognition starts after her
 // voice is off). Tap while listening stops listening.
 function micTap() {
   if (!call) { startCall(); return; }
+  autoListen = true; // a tap also re-enables natural auto-listen
   if (ariaSpeaking) {
     speakSeq++; speechSynthesis.cancel(); ariaSpeaking = false;
     clearTimeout(silenceTimer);
     setTimeout(startListening, 250); // let her voice fully stop first
     updateMic(); return;
   }
-  if (listening) { stopListening(); armSilence(); return; }
+  if (listening) { autoListen = false; stopListening(); armSilence(); return; } // tap while listening = mute auto-listen
   startListening();
 }
 function addTurn(who, text, ms) {
@@ -153,7 +161,7 @@ function addTurn(who, text, ms) {
   $("transcript").scrollTop = 1e6;
 }
 async function askBrain() {
-  setStatus("Thinking"); const t0 = performance.now();
+  thinking = true; pauseRecog(); setStatus("Thinking"); const t0 = performance.now();
   for (let round = 0; round < 4; round++) {
     let data;
     try {
@@ -164,6 +172,7 @@ async function askBrain() {
     } catch (e) {
       $("error").textContent = "⚠️ " + e.message;
       addTurn("Aria", "Sorry, I am having a technical problem. Please try again in a moment.");
+      thinking = false;
       speak("Sorry, I am having a technical problem. Please try again in a moment.", armSilence);
       return;
     }
@@ -181,14 +190,16 @@ async function askBrain() {
     const text = (data.content || "Sorry, could you say that again?").trim();
     call.messages.push({ role:"assistant", content:text });
     addTurn("Aria", text, Math.round(performance.now() - t0));
-    speak(text, armSilence);
+    thinking = false; speak(text, armSilence);
     return;
   }
 }
 function userSaid(text, typed=false) {
   if (!call || !text.trim()) return;
-  if (!typed && (ariaSpeaking || isEcho(text))) return; // her own voice, ignore
-  checkedIn = false; userHasSpoken = true; listening = false; recogWanted = false;
+  if (!typed && (ariaSpeaking || isEcho(text))) { scheduleAutoListen(400); return; } // her own voice / noise, ignore
+  if (!typed && norm(text).join("").length < 3) { scheduleAutoListen(400); return; } // background blip
+  checkedIn = false; userHasSpoken = true; lastSpeechAt = Date.now();
+  listening = false; recogWanted = false; pauseRecog();
   clearTimeout(silenceTimer); $("error").textContent = "";
   addTurn("Customer", text);
   call.messages.push({ role:"user", content:text });
@@ -200,15 +211,17 @@ function userSaid(text, typed=false) {
 // customer is speaking/typing, and with a patient 25s wait, not 12s.
 function armSilence() {
   clearTimeout(silenceTimer);
-  if (!call || !userHasSpoken || listening || ariaSpeaking) return;
+  if (!call || !userHasSpoken || ariaSpeaking) return;
+  const wait = Math.max(4000, 25000 - (Date.now() - (lastSpeechAt || Date.now())));
   silenceTimer = setTimeout(() => {
-    if (!call || listening || ariaSpeaking) return;
+    if (!call || ariaSpeaking || thinking) return;
+    pauseRecog(); // check-in must not hear itself
     if (!checkedIn) { checkedIn = true;
-      addTurn("Aria", "Hello, are you still there? Tap the mic whenever you are ready.");
-      speak("Hello, are you still there? Tap the mic whenever you are ready.", armSilence);
+      addTurn("Aria", "Hello, are you still there?");
+      speak("Hello, are you still there?", armSilence);
     } else { addTurn("Aria", "Thank you for calling Aura Skincare. Goodbye!");
       speak("Thank you for calling Aura Skincare. Goodbye!", endCall); }
-  }, 25000);
+  }, wait);
 }
 function startCall(opts={}) {
   call = { id:"CALL-" + String(history.length + 1).padStart(4,"0"), started:new Date(),
@@ -216,6 +229,7 @@ function startCall(opts={}) {
   $("transcript").innerHTML = ""; $("handoff").hidden = true; $("error").textContent = "";
   $("startBtn").disabled = true; $("endBtn").disabled = false;
   checkedIn = false; userHasSpoken = false; listening = false; recogWanted = false;
+  thinking = false; autoListen = true; lastSpeechAt = Date.now();
   showMic(true); // mic button animates in only once the call starts
   const greet = "Hello, thank you for calling Aura Skincare. I am Aria. How can I help you today?";
   call.messages.push({ role:"assistant", content:greet }); addTurn("Aria", greet);
@@ -225,20 +239,23 @@ function startCall(opts={}) {
   recog = new SR(); recog.continuous = false; recog.interimResults = false;
   recog.lang = settings.language === "hi" ? "hi-IN" : "en-IN";
   recog.onresult = e => { if (ariaSpeaking) return; const r = e.results[e.results.length-1];
-    if (r.isFinal && r[0].confidence > 0.35) userSaid(r[0].transcript); };
+    // Background noise guard: final transcript, enough substance, and
+    // confidence when the browser reports it (Android often reports 0).
+    if (r.isFinal && (r[0].confidence === 0 || r[0].confidence >= 0.4)) userSaid(r[0].transcript);
+    else if (r.isFinal) scheduleAutoListen(400); };
   recog.onerror = e => { listening = false; recogWanted = false;
     if (e.error === "not-allowed")
       $("error").textContent = "⚠️ Microphone is blocked. Allow it in the browser, or type below.";
-    else if (e.error === "no-speech" && call)
-      $("error").textContent = "I did not hear anything. Tap the mic and speak, or type below.";
-    if (call && !ariaSpeaking) setStatus("Your turn"); };
-  // One tap = one utterance: when recognition ends, mic closes. No auto-restart.
-  recog.onend = () => { if (listening) { listening = false; recogWanted = false;
-    if (call && !ariaSpeaking) { setStatus("Your turn"); $("orb").className = ""; armSilence(); } } };
+    else if (e.error === "no-speech" && call) scheduleAutoListen(500); // keep natural call open quietly
+    if (call && !ariaSpeaking && e.error === "not-allowed") setStatus("Your turn"); };
+  // Natural call: when one recognition burst ends, quietly resume
+  // listening (unless Aria is speaking/thinking or user muted via mic tap).
+  recog.onend = () => { listening = false; recogWanted = false;
+    if (call && !ariaSpeaking && !thinking) scheduleAutoListen(350); };
 }
 function endCall() {
   if (!call) return;
-  clearTimeout(silenceTimer); ariaSpeaking=false; recogWanted=false; listening=false;
+  clearTimeout(silenceTimer); clearTimeout(resumeTimer); ariaSpeaking=false; thinking=false; recogWanted=false; listening=false;
   userHasSpoken=false; showMic(false); speechSynthesis.cancel();
   try { recog && recog.stop(); } catch {}
   const intents = call.toolsUsed.includes("cancel_order") ? "CANCEL_ORDER"
