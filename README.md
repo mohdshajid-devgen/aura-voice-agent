@@ -7,14 +7,15 @@ Built for the Datastraw AI + Tech Intern assessment.
 ## How it works (own pipeline, no voice platform)
 
 ```
-Customer speaks -> Browser speech recognition (STT)
+Customer speaks -> echo-cancelled mic recording + VAD end-of-speech
+                -> /api/stt -> Sarvam Saaras STT (codemix: Hinglish stays Hinglish)
                 -> /api/chat serverless function -> Groq LLM (fast model, tool calling)
                 -> tools run in code (order lookup / cancel / human handoff)
-                -> Browser speech synthesis (TTS, speed + voice from control panel)
+                -> /api/tts -> Sarvam Bulbul voice (speed + voice from control panel)
 ```
 
-- The API key lives only in a server environment variable. It is never in
-  the repo or in browser code.
+- API keys live only in server environment variables (GROQ_API_KEY,
+  SARVAM_API_KEY). They are never in the repo or in browser code.
 - Aria speaks the first sentence as soon as it arrives instead of waiting
   for the full reply, so the customer hears her start quickly.
 - Order rules (verify phone digits, cancel only while Processing) are
@@ -60,6 +61,18 @@ measured echo floor stops her and starts listening, while light
 background noise does not cut her off. Tap-mic stays as backup. Honest
 limit: phone-speaker echo is the hardest case, so this needs real-phone
 testing; earphones make it much easier.
+
+**Browser STT missed queries + language flip.** Listening originally used
+browser SpeechRecognition: on Android Chrome it missed the second and the
+interrupting query (recognition reopened too late / mic-stream conflicts),
+and after a Hindi answer Aria's silence check-in flipped back to English.
+**Fix:** listening moved to Sarvam Saaras STT — one echo-cancelled mic for
+the whole call, VAD end-of-speech, utterance sent server-side (key stays
+server-side), codemix mode so Hinglish stays Hinglish; the barge-in
+pre-roll buffer now feeds the same STT path. The call also remembers the
+customer's language, so check-in/goodbye/sorry lines stay in Hindi/Hinglish
+once the customer speaks it. Interview point: one provider for ears and
+voice (Sarvam) beats two half-working browser APIs on Indian languages.
 
 ## Status
 
