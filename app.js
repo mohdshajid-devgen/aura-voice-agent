@@ -7,11 +7,11 @@ const store = {
 let orders = store.get("aria_orders", null) || structuredClone(SAMPLE_ORDERS);
 let settings = store.get("aria_settings", { speed:1, tone:"Friendly", voice:"", language:"auto", replyLength:"Short", customInstructions:"" });
 let history = store.get("aria_history", []);
-let call = null, recog = null, silenceTimer = null, checkedIn = false;
-let ariaSpeaking = false, speakSeq = 0, lastAriaTexts = [], recogWanted = false;
+let call = null, silenceTimer = null, checkedIn = false;
+let ariaSpeaking = false, speakSeq = 0, lastAriaTexts = [];
 let currentAudio = null;
 let listening = false, userHasSpoken = false, thinking = false, lastSpeechAt = 0;
-let recogRunning = false, interimText = "", bargeCaptureUntil = 0;
+let bargeCaptureUntil = 0, speechCapture = null, loudTurnSince = 0, listenGraceUntil = 0;
 // Natural call (PDF): no button press per turn. Recognition is paused
 // while Aria speaks, then auto-resumes after a short echo-settling delay.
 let autoListen = true, resumeTimer = null;
@@ -19,7 +19,7 @@ const norm = t => t.toLowerCase().replace(/[^a-z0-9\u0900-\u097F ]/g," ").split(
 function isEcho(text){ const a=new Set(norm(text)); if(a.size<3) return false;
   return lastAriaTexts.some(prev=>{ const b=norm(prev); if(!b.length) return false;
     const hit=b.filter(w=>a.has(w)).length; return hit/Math.min(a.size,b.length) > 0.45; }); }
-function pauseRecog(){ recogWanted=false; listening=false; clearTimeout(resumeTimer); try{ recog && recog.abort(); }catch{} }
+function pauseRecog(){ listening=false; speechCapture=null; clearTimeout(resumeTimer); }
 function scheduleAutoListen(delay=650){
   clearTimeout(resumeTimer);
   if(!call || !autoListen || ariaSpeaking || thinking) return;
@@ -29,27 +29,23 @@ function scheduleAutoListen(delay=650){
 // Auto-listen after Aria finishes (natural call), echo-safe: recognition
 // never runs while she speaks, resumes after a delay, and transcripts
 // matching her last words are ignored in userSaid/isEcho.
-function startListening(attempt=0){
-  if(!call || ariaSpeaking || recogRunning) return;
-  // Android Chrome: holding a getUserMedia stream while
-  // SpeechRecognition runs starves recognition - UI says Listening
-  // but no transcript ever arrives (Shajid's 31 Dec test). Reliable
-  // listening first: the echo monitor only holds the mic while Aria
-  // speaks, and is always released before recognition opens.
-  stopEchoMonitor();
-  if(!recog){ $("error").textContent = "⚠️ Speech recognition needs Chrome. You can type below instead."; return; }
-  recogWanted=true; listening=true; setStatus("Listening"); $("orb").className="listening";
-  // Chrome throws InvalidStateError if start() is called while the
-  // previous (aborted) session is still closing - exactly what happens
-  // on barge-in. The old code swallowed that and never listened again,
-  // so the interrupting sentence vanished. Retry until it opens.
-  try{ recog.start(); }
-  catch{ if(attempt < 10 && call && !ariaSpeaking)
-    setTimeout(()=>startListening(attempt+1), 180); }
+// Listening = Sarvam Saaras STT (switched 31 Dec): browser
+// SpeechRecognition kept missing the second / interrupting query on
+// Android Chrome and flipped language handling. Now the echo-cancelled
+// mic records the utterance (VAD end-of-speech below) and /api/stt
+// transcribes it server-side with SARVAM_API_KEY (codemix = Hinglish
+// stays Hinglish). Typed input still works if the mic is denied.
+function startListening(){
+  if(!call || ariaSpeaking || thinking) return;
+  startMic();
+  listening=true; speechCapture=null; loudTurnSince=0;
+  listenGraceUntil=Date.now()+400; // let Aria's echo tail die down
+  setStatus("Listening"); $("orb").className="listening"; updateMic();
 }
 function stopListening(){
-  recogWanted=false; listening=false; try{ recog && recog.stop(); }catch{}
+  listening=false; speechCapture=null;
   if(call && !ariaSpeaking){ setStatus("Your turn"); $("orb").className=""; }
+  updateMic();
 }
 
 // ---------- echo-cancellation barge-in ----------
@@ -90,10 +86,10 @@ function wavBase64(fromMs, toMs){
   return btoa(bin);
 }
 async function finishCapture(){
-  const cap = capture; capture = null;
+  const cap = capture || speechCapture; capture = null; speechCapture = null;
+  if (!cap || !call) return;
   const audio = wavBase64(cap.from, Date.now());
-  stopEchoMonitor();
-  if (!call) return;
+  listening = false;
   let text = "";
   try {
     setStatus("Thinking");
@@ -106,19 +102,20 @@ async function finishCapture(){
   // Strip Aria's own tail if STT picked it up, keep the customer's part.
   if (text && isEcho(text)) text = "";
   if (text && norm(text).join("").length >= 3) { userSaid(text); return; }
+  if (cap.kind !== "barge") { scheduleAutoListen(300); return; } // noise blip: keep listening
   // Missed it: say so and listen, instead of silently dropping the turn.
-  const sorry = "Sorry, I missed that. Could you please say it again?";
+  const sorry = localLine("missed");
   call.messages.push({ role:"assistant", content:sorry }); addTurn("Aria", sorry);
   speak(sorry, armSilence);
 }
-async function startEchoMonitor(){
+async function startMic(){
   if (micStream || !navigator.mediaDevices?.getUserMedia) return;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: {
       echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    if (!call || !ariaSpeaking) { stream.getTracks().forEach(t => t.stop()); return; }
+    if (!call) { stream.getTracks().forEach(t => t.stop()); return; }
     micStream = stream;
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume?.();
     const src = audioCtx.createMediaStreamSource(micStream);
     analyser = audioCtx.createAnalyser(); analyser.fftSize = 512;
     src.connect(analyser);
@@ -139,9 +136,19 @@ async function startEchoMonitor(){
       analyser.getFloatTimeDomainData(buf);
       let sum = 0; for (const v of buf) sum += v * v;
       const rms = Math.sqrt(sum / buf.length);
-      if (capture) { // customer interrupted: record till they pause
-        if (rms > 0.018) capture.lastLoud = Date.now();
-        if (Date.now() - capture.lastLoud > 900 || Date.now() - capture.from > 12000) finishCapture();
+      if (capture || speechCapture) { // recording an utterance: till pause
+        const cap = capture || speechCapture;
+        if (rms > 0.018) cap.lastLoud = Date.now();
+        if (Date.now() - cap.lastLoud > 900 || Date.now() - cap.from > 15000) finishCapture();
+      } else if (call && listening && !ariaSpeaking && !thinking && Date.now() > listenGraceUntil) {
+        // VAD speech start for a normal turn (Sarvam STT path).
+        if (rms > 0.015) {
+          if (!loudTurnSince) loudTurnSince = Date.now();
+          else if (Date.now() - loudTurnSince >= 120) {
+            speechCapture = { from: loudTurnSince - 300, lastLoud: Date.now(), kind: "turn" };
+            loudTurnSince = 0; setStatus("Listening");
+          }
+        } else loudTurnSince = 0;
       } else if (call && ariaSpeaking && Date.now() - speakStartedAt > 400) {
         // Adaptive threshold: track the echo floor slowly, require
         // speech ~2.8x above it (clamped), sustained for 220ms.
@@ -155,10 +162,11 @@ async function startEchoMonitor(){
       levelRaf = requestAnimationFrame(tick);
     };
     tick();
-  } catch { micStream = null; /* denied: tap-mic + typed still work */ }
+  } catch { micStream = null;
+    if (call) $("error").textContent = "⚠️ Microphone is blocked. Allow it in the browser, or type below."; }
 }
-function stopEchoMonitor(){
-  capture = null;
+function stopMic(){
+  capture = null; speechCapture = null;
   cancelAnimationFrame(levelRaf); levelRaf = null;
   micStream?.getTracks().forEach(t => t.stop()); micStream = null;
   audioCtx?.close().catch(()=>{}); audioCtx = null; analyser = null;
@@ -167,18 +175,16 @@ function bargeIn(fromMs){
   if (!call || !ariaSpeaking) return;
   speakSeq++; stopVoice(); ariaSpeaking = false;
   clearTimeout(silenceTimer);
-  bargeCaptureUntil = Date.now() + 10000; interimText = "";
+  bargeCaptureUntil = Date.now() + 10000;
   setStatus("Listening"); $("orb").className = "listening"; updateMic();
   if (fromMs && micStream) {
-    // Voice barge-in: the customer is ALREADY mid-sentence. Keep the
-    // echo-cancelled mic recording (pre-roll from before detection)
-    // until they pause, then transcribe with Sarvam STT. Recognition
-    // alone missed exactly these first words.
-    capture = { from: fromMs, lastLoud: Date.now() };
+    // Voice barge-in: customer is ALREADY mid-sentence; keep recording
+    // the echo-cancelled mic (pre-roll included) until they pause,
+    // then Sarvam STT transcribes the interrupting utterance.
+    capture = { from: fromMs, lastLoud: Date.now(), kind: "barge" };
     return;
   }
-  stopEchoMonitor(); // tap interrupt: hand the mic to recognition alone
-  setTimeout(startListening, 250); // let Android release the stream
+  startListening(); // tap interrupt: VAD + Sarvam STT from here
 }
 
 // ---------- tools: rules live in code ----------
@@ -251,7 +257,10 @@ async function speakSarvam(text, prof, mySeq, finish, onFirstAudio){
   // Sentence chunks: fetch/play the first chunk fast, prefetch the rest
   // while it plays, so Aria starts speaking sooner (latency budget).
   const lang = /[\u0900-\u097F]/.test(text) || /\b(hai|hain|kitna|kitne|mera|meri|kya|nahi|kar|karo|do|batao|batati|chahiye|aap|mujhe|zaroor|bilkul|par|se|ka|ki|ke|mein|aur|lagta|hoga|dhanyavaad|shukriya)\b/i.test(text) ? "hi-IN" : "en-IN"; // language from reply text, never from selected voice
-  const chunks = speakable(text).match(/[^.!?।]+[.!?।]?/g)?.map(c=>c.trim()).filter(Boolean) || [text];
+  let chunks = speakable(text).match(/[^.!?।]+[.!?।]?/g)?.map(c=>c.trim()).filter(Boolean) || [text];
+  if (chunks[0]?.length > 70 && chunks[0].includes(",")) { // start speaking sooner
+    const i = chunks[0].indexOf(","); chunks = [chunks[0].slice(0, i+1), chunks[0].slice(i+1).trim(), ...chunks.slice(1)].filter(Boolean);
+  }
   const fetchChunk = async (chunk) => {
     const r = await fetch("/api/tts",{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({text:chunk,voice:prof.id,speed:settings.speed,language:lang})});
@@ -276,15 +285,14 @@ async function speakSarvam(text, prof, mySeq, finish, onFirstAudio){
 }
 function speak(text, done, onFirstAudio) {
   pauseRecog(); ariaSpeaking = true; speakStartedAt = Date.now(); loudSince = 0; const mySeq = ++speakSeq;
-  if (call) startEchoMonitor(); // mic held only while Aria speaks
+  if (call) startMic(); // one echo-cancelled mic for the whole call
   lastAriaTexts = [...lastAriaTexts.slice(-2), text];
   stopVoice();
   const prof = currentProfile();
   setStatus("Speaking"); $("orb").className = "speaking";
   let finished=false;
   const finish=()=>{ if(finished||mySeq!==speakSeq) return; finished=true; ariaSpeaking=false;
-    stopEchoMonitor(); // release mic before recognition resumes
-    $("orb").className=""; if(call) setStatus("Listening"); else updateMic(); done&&done(); scheduleAutoListen(); };
+    $("orb").className=""; if(call) setStatus("Listening"); else updateMic(); done&&done(); scheduleAutoListen(350); };
   if(prof?.sarvam){ speakSarvam(text, prof, mySeq, finish, onFirstAudio); return; }
   speakBrowserChunks(text, prof, mySeq, finish, onFirstAudio);
 }
@@ -351,6 +359,35 @@ function addTurn(who, text, ms, t0) {
       `${t} · reply ready in ${(ms/1000).toFixed(1)}s · voice started in ${(voiceMs/1000).toFixed(1)}s`;
   };
 }
+// Language stickiness: once the customer speaks Hindi/Hinglish, the
+// silence check-in, goodbye and sorry lines stay in that language
+// (before, Aria answered in Hindi then checked in in English).
+function detectCallLang(text){
+  if (/[\u0900-\u097F]/.test(text)) return "hindi";
+  if (/\b(hai|hain|kitna|kitne|kya|mera|meri|mujhe|aap|nahi|batao|chahiye|karo|kar|do|hoga|kab|kaise|theek|accha|milega|lagega|offer)\b/i.test(text)
+      && /\b(hai|kya|batao|kitna|mujhe|mera|meri|nahi|chahiye|karo|theek)\b/i.test(text)) return "hinglish";
+  if (/\b(where|what|when|how|please|order|cancel|delivery|charge|thanks|thank|hello)\b/i.test(text)
+      && !/\b(hai|kya|batao|nahi)\b/i.test(text)) return "english";
+  return null; // short/ambiguous ("yes", "ok"): keep previous language
+}
+function localLine(kind){
+  const lang = call?.lang || "english";
+  const lines = {
+    missed: { english:"Sorry, I missed that. Could you please say it again?",
+      hinglish:"Sorry, wo sunai nahi diya. Ek baar phir bol dijiye?",
+      hindi:"माफ़ कीजिए, सुनाई नहीं दिया। एक बार फिर बोल दीजिए?" },
+    checkin: { english:"Hello, are you still there?",
+      hinglish:"Hello, aap abhi wahan hain?",
+      hindi:"हैलो, आप अभी वहाँ हैं?" },
+    goodbye: { english:"Thank you for calling Aura Skincare. Goodbye!",
+      hinglish:"Aura Skincare par call karne ke liye dhanyavaad. Alvida!",
+      hindi:"ऑरा स्किनकेयर पर कॉल करने के लिए धन्यवाद। अलविदा!" },
+    tech: { english:"Sorry, I am having a technical problem. Please try again in a moment.",
+      hinglish:"Sorry, kuch technical dikkat aa gayi hai. Ek pal baad phir try kijiye.",
+      hindi:"माफ़ कीजिए, कुछ तकनीकी दिक्कत आ गई है। थोड़ी देर बाद फिर कोशिश कीजिए।" },
+  };
+  return lines[kind][lang] || lines[kind].english;
+}
 async function askBrain() {
   thinking = true; pauseRecog(); setStatus("Thinking"); const t0 = performance.now();
   for (let round = 0; round < 4; round++) {
@@ -363,9 +400,9 @@ async function askBrain() {
       if (!r.ok) throw new Error(data.error || "Provider error");
     } catch (e) {
       $("error").textContent = "⚠️ " + e.message;
-      addTurn("Aria", "Sorry, I am having a technical problem. Please try again in a moment.");
+      addTurn("Aria", localLine("tech"));
       thinking = false;
-      speak("Sorry, I am having a technical problem. Please try again in a moment.", armSilence);
+      speak(localLine("tech"), armSilence);
       return;
     }
     if (data.tool_calls?.length) {
@@ -392,13 +429,14 @@ function userSaid(text, typed=false) {
   // the customer's interrupting words, even if some match Aria's.
   if (!typed && (ariaSpeaking || (isEcho(text) && Date.now() > bargeCaptureUntil))) { scheduleAutoListen(400); return; }
   if (!typed && norm(text).join("").length < 3) { scheduleAutoListen(400); return; } // background blip
-  bargeCaptureUntil = 0; interimText = "";
+  bargeCaptureUntil = 0;
+  const detected = detectCallLang(text); if (detected) call.lang = detected;
   checkedIn = false; userHasSpoken = true; lastSpeechAt = Date.now();
-  listening = false; recogWanted = false; pauseRecog();
+  listening = false; pauseRecog();
   clearTimeout(silenceTimer); $("error").textContent = "";
   addTurn("Customer", text);
   call.messages.push({ role:"user", content:text });
-  speakSeq++; stopVoice(); ariaSpeaking = false; stopEchoMonitor(); // interruption: stop talking, listen
+  speakSeq++; stopVoice(); ariaSpeaking = false; // interruption: stop talking
   askBrain();
 }
 // Silence check-in (PDF: check in once, then politely end) — but only
@@ -412,18 +450,18 @@ function armSilence() {
     if (!call || ariaSpeaking || thinking) return;
     pauseRecog(); // check-in must not hear itself
     if (!checkedIn) { checkedIn = true;
-      addTurn("Aria", "Hello, are you still there?");
-      speak("Hello, are you still there?", armSilence);
-    } else { addTurn("Aria", "Thank you for calling Aura Skincare. Goodbye!");
-      speak("Thank you for calling Aura Skincare. Goodbye!", endCall); }
+      addTurn("Aria", localLine("checkin"));
+      speak(localLine("checkin"), armSilence);
+    } else { addTurn("Aria", localLine("goodbye"));
+      speak(localLine("goodbye"), endCall); }
   }, wait);
 }
 function startCall(opts={}) {
   call = { id:"CALL-" + String(history.length + 1).padStart(4,"0"), started:new Date(),
-    messages:[], transcript:[], toolsUsed:[], handedOff:false, orderId:null, verified:false };
+    messages:[], transcript:[], toolsUsed:[], handedOff:false, orderId:null, verified:false, lang:"english" };
   $("transcript").innerHTML = ""; $("handoff").hidden = true; $("error").textContent = "";
   $("startBtn").disabled = true; $("endBtn").disabled = false;
-  checkedIn = false; userHasSpoken = false; listening = false; recogWanted = false;
+  checkedIn = false; userHasSpoken = false; listening = false;
   thinking = false; autoListen = true; lastSpeechAt = Date.now();
   showMic(true); // mic button animates in only once the call starts
   // No echo monitor yet: it starts inside speak() and is released
@@ -431,51 +469,18 @@ function startCall(opts={}) {
   const greet = "Hello, thank you for calling Aura Skincare. I am Aria. How can I help you today?";
   call.messages.push({ role:"assistant", content:greet }); addTurn("Aria", greet);
   if(!opts.silent) speak(greet); else setStatus("Your turn");
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) { $("error").textContent = "⚠️ Speech recognition needs Chrome. You can type below instead."; return; }
-  recog = new SR(); recog.continuous = false; recog.interimResults = true; // interim = pre-roll for barge-in words
-  recog.lang = settings.language === "hi" ? "hi-IN" : "en-IN";
-  recog.onstart = () => { recogRunning = true; };
-  recog.onresult = e => { if (ariaSpeaking) return; const r = e.results[e.results.length-1];
-    if (!r.isFinal) { interimText = r[0].transcript; return; } // keep partial words
-    interimText = "";
-    // Background noise guard: final transcript, enough substance, and
-    // confidence when the browser reports it (Android often reports 0).
-    if (r[0].confidence === 0 || r[0].confidence >= 0.4) userSaid(r[0].transcript);
-    else scheduleAutoListen(400); };
-  recog.onerror = e => { listening = false; recogWanted = false; recogRunning = false;
-    // Aborted/no-speech during barge-in capture: reopen at once so the
-    // rest of the interrupting sentence is still heard.
-    if (e.error === "audio-capture" && call && !ariaSpeaking) {
-      stopEchoMonitor(); setTimeout(startListening, 400); return; }
-    if ((e.error === "aborted" || e.error === "no-speech") && call && !ariaSpeaking
-        && Date.now() < bargeCaptureUntil) { setTimeout(startListening, 120); return; }
-    if (e.error === "not-allowed")
-      $("error").textContent = "⚠️ Microphone is blocked. Allow it in the browser, or type below.";
-    else if (e.error === "no-speech" && call) scheduleAutoListen(500); // keep natural call open quietly
-    if (call && !ariaSpeaking && e.error === "not-allowed") setStatus("Your turn"); };
-  // Natural call: when one recognition burst ends, quietly resume
-  // listening (unless Aria is speaking/thinking or user muted via mic tap).
-  recog.onend = () => { listening = false; recogWanted = false; recogRunning = false;
-    // Android often ends a burst with only interim words and no final,
-    // especially right after barge-in. Submit those words instead of
-    // dropping the customer's sentence.
-    if (call && !ariaSpeaking && interimText.trim().length >= 3) {
-      const t = interimText; interimText = ""; userSaid(t); return; }
-    if (call && !ariaSpeaking && !thinking)
-      scheduleAutoListen(Date.now() < bargeCaptureUntil ? 60 : 350); };
+  startMic(); // Sarvam STT listening; typed box still works if denied
 }
 function endCall() {
   if (!call) return;
-  clearTimeout(silenceTimer); clearTimeout(resumeTimer); ariaSpeaking=false; thinking=false; recogWanted=false; listening=false;
-  userHasSpoken=false; showMic(false); stopVoice(); stopEchoMonitor();
-  try { recog && recog.stop(); } catch {}
+  clearTimeout(silenceTimer); clearTimeout(resumeTimer); ariaSpeaking=false; thinking=false; listening=false;
+  userHasSpoken=false; showMic(false); stopVoice(); stopMic();
   const intents = call.toolsUsed.includes("cancel_order") ? "CANCEL_ORDER"
     : call.handedOff ? "HUMAN_HANDOFF" : call.toolsUsed.length ? "ORDER_STATUS" : "GENERAL_QUERY";
   const record = { call_id:call.id, customer_intent:intents, order_id:call.orderId,
     customer_verified:call.verified, resolution_status:call.handedOff ? "HANDED_OFF" : "RESOLVED",
     tools_used:[...new Set(call.toolsUsed)], handed_off_to_human:call.handedOff,
-    language:settings.language, customer_sentiment:"NEUTRAL",
+    language:call.lang || settings.language, customer_sentiment:"NEUTRAL",
     voice_settings:{ speed:Number(settings.speed), tone:settings.tone, reply_length:settings.replyLength },
     call_summary:`${call.transcript.length} turns. Tools: ${call.toolsUsed.join(", ") || "none"}. ${call.handedOff ? "Handed to human." : "Handled by Aria."}`,
     transcript:call.transcript };
