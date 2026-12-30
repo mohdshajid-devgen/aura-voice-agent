@@ -1,7 +1,7 @@
 // Serverless brain: browser -> this function -> Groq. Key stays on the server.
 // The model may call three tools; the browser executes them in code and
 // sends the result back, so order rules are enforced outside the prompt.
-import { POLICIES } from "../lib/data.js";
+import { POLICIES } from "../data.js";
 
 const TOOLS = [
   { type: "function", function: {
