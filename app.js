@@ -39,6 +39,60 @@ function stopListening(){
   if(call && !ariaSpeaking){ setStatus("Your turn"); $("orb").className=""; }
 }
 
+// ---------- echo-cancellation barge-in ----------
+// Challenge: on a phone speaker the mic hears Aria herself, so naive
+// always-on listening made her reply to her own voice in a loop.
+// First fix was tap-mic-to-interrupt. Now we also try what Vapi/Retell/
+// LiveKit do: open the mic with echoCancellation + noiseSuppression +
+// autoGainControl, watch its level while Aria speaks, and treat only
+// sustained speech well above the measured echo floor as a real
+// interruption. Light background noise stays below the threshold and
+// does not cut her off. Tap-mic remains as a guaranteed backup.
+let micStream = null, audioCtx = null, analyser = null, levelRaf = null;
+let echoFloor = 0.01, loudSince = 0, speakStartedAt = 0;
+async function startEchoMonitor(){
+  if (micStream || !navigator.mediaDevices?.getUserMedia) return;
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: {
+      echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = audioCtx.createMediaStreamSource(micStream);
+    analyser = audioCtx.createAnalyser(); analyser.fftSize = 512;
+    src.connect(analyser);
+    const buf = new Float32Array(analyser.fftSize);
+    const tick = () => {
+      if (!micStream) return;
+      analyser.getFloatTimeDomainData(buf);
+      let sum = 0; for (const v of buf) sum += v * v;
+      const rms = Math.sqrt(sum / buf.length);
+      if (call && ariaSpeaking && Date.now() - speakStartedAt > 400) {
+        // Adaptive threshold: track the echo floor slowly, require
+        // speech ~2.8x above it (clamped), sustained for 220ms.
+        echoFloor = Math.min(0.03, echoFloor * 0.97 + rms * 0.03);
+        const threshold = Math.min(0.06, Math.max(0.022, echoFloor * 2.8));
+        if (rms > threshold) {
+          if (!loudSince) loudSince = Date.now();
+          else if (Date.now() - loudSince >= 220) { loudSince = 0; bargeIn(); }
+        } else loudSince = 0;
+      } else loudSince = 0;
+      levelRaf = requestAnimationFrame(tick);
+    };
+    tick();
+  } catch { micStream = null; /* denied: tap-mic + typed still work */ }
+}
+function stopEchoMonitor(){
+  cancelAnimationFrame(levelRaf); levelRaf = null;
+  micStream?.getTracks().forEach(t => t.stop()); micStream = null;
+  audioCtx?.close().catch(()=>{}); audioCtx = null; analyser = null;
+}
+function bargeIn(){
+  if (!call || !ariaSpeaking) return;
+  speakSeq++; stopVoice(); ariaSpeaking = false;
+  clearTimeout(silenceTimer);
+  setStatus("Listening"); $("orb").className = "listening"; updateMic();
+  setTimeout(startListening, 150); // capture the rest of their sentence
+}
+
 // ---------- tools: rules live in code ----------
 function findOrder(id, phone) {
   const o = orders.find(x => x.order_id.toLowerCase() === String(id||"").trim().toLowerCase());
@@ -76,6 +130,7 @@ const SARVAM_VOICES = [
   { id:"sarvam-roopa", label:"Roopa (Sarvam)", sarvam:true },
 ];
 function voiceProfiles() { return SARVAM_VOICES; }
+function rawVoices() { try { return speechSynthesis.getVoices() || []; } catch { return []; } }
 function currentProfile() {
   const ps = voiceProfiles();
   return ps.find(p => p.id === settings.voice)
@@ -131,7 +186,7 @@ async function speakSarvam(text, prof, mySeq, finish){
   }catch(e){ if(mySeq===speakSeq) speakBrowser(text, prof, mySeq, finish); }
 }
 function speak(text, done) {
-  pauseRecog(); ariaSpeaking = true; const mySeq = ++speakSeq;
+  pauseRecog(); ariaSpeaking = true; speakStartedAt = Date.now(); loudSince = 0; const mySeq = ++speakSeq;
   lastAriaTexts = [...lastAriaTexts.slice(-2), text];
   stopVoice();
   const prof = currentProfile();
@@ -172,7 +227,7 @@ function showMic(on) {
 function updateMic() {
   const btn = $("micBtn"), label = $("micLabel"); if (!btn) return;
   btn.className = ariaSpeaking ? "interrupt" : (listening ? "listening" : "");
-  label.textContent = ariaSpeaking ? "Tap mic to interrupt Aria"
+  label.textContent = ariaSpeaking ? "Just talk over Aria to interrupt, or tap mic"
     : listening ? "Listening — speak now (tap mic to mute)"
     : call ? "Your turn — just speak, or tap mic" : "Tap mic to talk";
 }
@@ -269,6 +324,7 @@ function startCall(opts={}) {
   checkedIn = false; userHasSpoken = false; listening = false; recogWanted = false;
   thinking = false; autoListen = true; lastSpeechAt = Date.now();
   showMic(true); // mic button animates in only once the call starts
+  startEchoMonitor(); // echo-cancelled level watch for voice barge-in
   const greet = "Hello, thank you for calling Aura Skincare. I am Aria. How can I help you today?";
   call.messages.push({ role:"assistant", content:greet }); addTurn("Aria", greet);
   if(!opts.silent) speak(greet); else setStatus("Your turn");
@@ -294,7 +350,7 @@ function startCall(opts={}) {
 function endCall() {
   if (!call) return;
   clearTimeout(silenceTimer); clearTimeout(resumeTimer); ariaSpeaking=false; thinking=false; recogWanted=false; listening=false;
-  userHasSpoken=false; showMic(false); stopVoice();
+  userHasSpoken=false; showMic(false); stopVoice(); stopEchoMonitor();
   try { recog && recog.stop(); } catch {}
   const intents = call.toolsUsed.includes("cancel_order") ? "CANCEL_ORDER"
     : call.handedOff ? "HUMAN_HANDOFF" : call.toolsUsed.length ? "ORDER_STATUS" : "GENERAL_QUERY";
