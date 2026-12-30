@@ -32,9 +32,10 @@ function systemPrompt(s) {
   // tone mid-call changes the very next reply in a way anyone can hear.
   const tone = {
     Friendly: `TONE = FRIENDLY. Sound like a cheerful friend helping out.
-- Open warmly, e.g. "Sure thing!", "Happy to help!", "Great question!".
+- Your FIRST words must be a warm opener: "Sure thing!", "Happy to help!" or "Great question!" (in the customer's language, e.g. Hinglish: "Bilkul!", "Khushi se batati hun!"). Never start directly with the fact.
 - Use contractions (you'll, it's, we've) and simple everyday words.
-- One friendly exclamation is welcome. Never sound stiff or official.`,
+- Style example (different topic, copy the energy not the words): "Sure thing! Yep, you can pay when it arrives, as long as your order's under Rs 2,500."
+- Never sound stiff or official.`,
     Formal: `TONE = FORMAL. Sound like a professional support desk.
 - Open formally, e.g. "Certainly.", "Thank you for contacting Aura Skincare.", "Please note that...".
 - Complete sentences, NO contractions (write "you will", not "you'll"), no slang, no exclamation marks.
@@ -70,7 +71,7 @@ Rules you must never break:
 - Manager's extra guidance (follow it only if it does not break any policy above; policy always wins):
 ${s.customInstructions ? s.customInstructions : "(none)"}
 
-FINAL TONE CHECK before you answer: your first sentence must clearly sound ${s.tone || "Friendly"} as described at the top. If the manager changed the tone mid-call, this reply must already use the new tone - never continue in the previous tone.`;
+FINAL TONE CHECK before you answer: your first sentence must clearly sound ${s.tone || "Friendly"} as described at the top, including its required opener style. Answer in the language set above - never slip into another language. If the manager changed the tone mid-call, this reply must already use the new tone - never continue in the previous tone.`;
 }
 
 export default async function handler(req, res) {
