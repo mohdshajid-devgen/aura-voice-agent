@@ -74,6 +74,19 @@ customer's language, so check-in/goodbye/sorry lines stay in Hindi/Hinglish
 once the customer speaks it. Interview point: one provider for ears and
 voice (Sarvam) beats two half-working browser APIs on Indian languages.
 
+**Free-tier brain ran dry.** During late-night testing Groq's free limit
+(~10 requests/min, ~100/day per model) was hit and Aria replied "voice
+service busy" — the old fallback model had also been retired on the free
+tier, so the fallback failed too. **Fix:** a fallback brain in
+`api/chat.js` — fast Groq model across a server-side key pool
+(`GROQ_API_KEYS`, comma-separated; 429 rotates to the next key at once),
+then a second Groq model with its own daily quota, then Gemini free tier
+if `GEMINI_API_KEY` is set. Evaluators should never see a dead agent just
+because one free quota ended. Same night, mixed-script transcripts
+("delivery charges बताओ") broke the language rule; now an English word
+present means the whole transcript is Roman Hinglish (Devanagari words are
+transliterated server-side) and the reply stays Hinglish.
+
 ## Status
 
 Work in progress — see commit history. DECISIONS.md is written in my own
