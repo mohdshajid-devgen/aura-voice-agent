@@ -36,11 +36,11 @@ calls or handing too many to humans, and which problems keep repeating.
 ## Voice choices
 
 Natural voice via Sarvam Bulbul v3 (built for Hindi/Hinglish/Indian
-English; panel voices Ishita (default), Simran, Ritu, Neha, Shreya —
-chosen after listening tests — plus the browser English UK voice;
+English; I tested the full female catalog and kept four panel voices —
+Ishita (default), Ritu, Suhani and Roopa, each with preview;
 speed = pace, key only in the SARVAM_API_KEY server env var). If that
-key is missing or Sarvam is down, Aria automatically falls back to the
-browser English UK voice, so the evaluator
+key is missing or Sarvam is down, Aria automatically falls back to a
+browser voice, so the evaluator
 link always works with no setup. Known limit: on a phone
 speaker the mic can hear Aria herself, so recognition pauses while she
 speaks and auto-resumes after a short delay, ignoring transcripts that
