@@ -39,7 +39,7 @@ function startListening(){
   if(!call || ariaSpeaking || thinking) return;
   startMic();
   listening=true; speechCapture=null; loudTurnSince=0;
-  listenGraceUntil=Date.now()+400; // let Aria's echo tail die down
+  listenGraceUntil=Date.now()+250; // let Aria's echo tail die down
   setStatus("Listening"); $("orb").className="listening"; updateMic();
 }
 function stopListening(){
@@ -139,7 +139,7 @@ async function startMic(){
       if (capture || speechCapture) { // recording an utterance: till pause
         const cap = capture || speechCapture;
         if (rms > 0.018) cap.lastLoud = Date.now();
-        if (Date.now() - cap.lastLoud > 900 || Date.now() - cap.from > 15000) finishCapture();
+        if (Date.now() - cap.lastLoud > 600 || Date.now() - cap.from > 15000) finishCapture();
       } else if (call && listening && !ariaSpeaking && !thinking && Date.now() > listenGraceUntil) {
         // VAD speech start for a normal turn (Sarvam STT path).
         if (rms > 0.015) {
@@ -254,34 +254,55 @@ function speakable(text) {
 }
 function stopVoice(){ speechSynthesis.cancel(); if(currentAudio){ try{currentAudio.pause(); currentAudio.src="";}catch{} currentAudio=null; } }
 async function speakSarvam(text, prof, mySeq, finish, onFirstAudio){
-  // Sentence chunks: fetch/play the first chunk fast, prefetch the rest
-  // while it plays, so Aria starts speaking sooner (latency budget).
+  // Streaming TTS (latency fix): one request for the whole reply, audio
+  // played via MediaSource as bytes arrive instead of waiting for the
+  // full clip + base64. Falls back to blob, then browser voice.
   const lang = /[\u0900-\u097F]/.test(text) || /\b(hai|hain|kitna|kitne|mera|meri|kya|nahi|kar|karo|do|batao|batati|chahiye|aap|mujhe|zaroor|bilkul|par|se|ka|ki|ke|mein|aur|lagta|hoga|dhanyavaad|shukriya)\b/i.test(text) ? "hi-IN" : "en-IN"; // language from reply text, never from selected voice
-  let chunks = speakable(text).match(/[^.!?।]+[.!?।]?/g)?.map(c=>c.trim()).filter(Boolean) || [text];
-  if (chunks[0]?.length > 70 && chunks[0].includes(",")) { // start speaking sooner
-    const i = chunks[0].indexOf(","); chunks = [chunks[0].slice(0, i+1), chunks[0].slice(i+1).trim(), ...chunks.slice(1)].filter(Boolean);
-  }
-  const fetchChunk = async (chunk) => {
-    const r = await fetch("/api/tts",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({text:chunk,voice:prof.id,speed:settings.speed,language:lang})});
-    if(!r.ok) throw new Error("tts "+r.status);
-    return (await r.json()).audio;
-  };
   try{
-    const pending = chunks.map(fetchChunk);
-    for(const p of pending){
-      const audio64 = await p; if(mySeq!==speakSeq) return;
-      await new Promise((resolve,reject)=>{
-        const audio = new Audio("data:audio/mp3;base64,"+audio64); currentAudio=audio;
-        audio.onended = ()=>{ currentAudio=null; resolve(); };
-        audio.onerror = reject;
-        audio.onplaying = ()=>{ onFirstAudio && onFirstAudio(); };
-        audio.play().catch(reject);
-      });
-      if(mySeq!==speakSeq) return;
-    }
-    finish();
+    const r = await fetch("/api/tts",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({text:speakable(text),voice:prof.id,speed:settings.speed,language:lang})});
+    if(!r.ok || !r.body) throw new Error("tts "+r.status);
+    if(mySeq!==speakSeq){ r.body.cancel().catch(()=>{}); return; }
+    await playStream(r.body, mySeq, onFirstAudio);
+    if(mySeq===speakSeq) finish();
   }catch(e){ if(mySeq===speakSeq) speakBrowser(text, prof, mySeq, finish, onFirstAudio); }
+}
+async function playStream(body, mySeq, onFirstAudio){
+  const reader = body.getReader();
+  const canMSE = window.MediaSource && MediaSource.isTypeSupported("audio/mpeg");
+  if (!canMSE) { // collect then play (still no base64 round-trip)
+    const parts=[]; for(;;){ const {done,value}=await reader.read(); if(done)break; parts.push(value); }
+    if(mySeq!==speakSeq) return;
+    const url = URL.createObjectURL(new Blob(parts,{type:"audio/mpeg"}));
+    await new Promise((resolve,reject)=>{ const a=new Audio(url); currentAudio=a;
+      a.onended=()=>{currentAudio=null;URL.revokeObjectURL(url);resolve();};
+      a.onerror=reject; a.onplaying=()=>onFirstAudio&&onFirstAudio(); a.play().catch(reject); });
+    return;
+  }
+  const ms = new MediaSource(); const audio = new Audio(); currentAudio = audio;
+  audio.src = URL.createObjectURL(ms);
+  let started=false;
+  audio.onplaying = ()=>{ if(!started){started=true; onFirstAudio&&onFirstAudio();} };
+  const ended = new Promise((resolve,reject)=>{ audio.onended=resolve; audio.onerror=()=>reject(new Error("audio")); });
+  await new Promise((resolve,reject)=>{ ms.addEventListener("sourceopen",resolve,{once:true});
+    ms.addEventListener("error",reject,{once:true}); });
+  const sb = ms.addSourceBuffer("audio/mpeg");
+  const queue=[]; let pumping=false;
+  const pump=()=>{ if(pumping||sb.updating||!queue.length) return; pumping=true;
+    try{ sb.appendBuffer(queue.shift()); }catch{ pumping=false; return; }
+    sb.addEventListener("updateend",()=>{pumping=false;pump();},{once:true}); };
+  let first=true;
+  for(;;){
+    const {done,value}=await reader.read();
+    if(mySeq!==speakSeq){ reader.cancel().catch(()=>{}); return; }
+    if(done) break;
+    queue.push(value); pump();
+    if(first){ first=false; audio.play().catch(()=>{}); }
+  }
+  while(queue.length||sb.updating) await new Promise(r=>setTimeout(r,30));
+  try{ ms.endOfStream(); }catch{}
+  if(audio.paused) audio.play().catch(()=>{});
+  await ended; currentAudio=null;
 }
 function speak(text, done, onFirstAudio) {
   pauseRecog(); ariaSpeaking = true; speakStartedAt = Date.now(); loudSince = 0; const mySeq = ++speakSeq;
@@ -292,7 +313,7 @@ function speak(text, done, onFirstAudio) {
   setStatus("Speaking"); $("orb").className = "speaking";
   let finished=false;
   const finish=()=>{ if(finished||mySeq!==speakSeq) return; finished=true; ariaSpeaking=false;
-    $("orb").className=""; if(call) setStatus("Listening"); else updateMic(); done&&done(); scheduleAutoListen(350); };
+    $("orb").className=""; if(call) setStatus("Listening"); else updateMic(); done&&done(); scheduleAutoListen(150); };
   if(prof?.sarvam){ speakSarvam(text, prof, mySeq, finish, onFirstAudio); return; }
   speakBrowserChunks(text, prof, mySeq, finish, onFirstAudio);
 }
@@ -469,7 +490,7 @@ function startCall(opts={}) {
   const greet = "Hello, thank you for calling Aura Skincare. I am Aria. How can I help you today?";
   call.messages.push({ role:"assistant", content:greet }); addTurn("Aria", greet);
   if(!opts.silent) speak(greet); else setStatus("Your turn");
-  startMic(); // Sarvam STT listening; typed box still works if denied
+  fetch("/api/tts").catch(()=>{}); startMic(); // warm TTS fn + Sarvam STT listening; typed box still works if denied
 }
 function endCall() {
   if (!call) return;
