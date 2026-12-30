@@ -3,7 +3,7 @@
 // natural than phone browser voices. Key stays server-side only.
 // If SARVAM_API_KEY is not set, returns 503 and the browser falls
 // back to its built-in voice, so the link always works.
-const SPEAKERS = { "sarvam-ishita": "ishita", "sarvam-simran": "simran", "sarvam-ritu": "ritu", "sarvam-neha": "neha", "sarvam-shreya": "shreya" };
+const SPEAKERS = { "sarvam-ishita": "ishita", "sarvam-ritu": "ritu", "sarvam-suhani": "suhani", "sarvam-pooja": "pooja", "sarvam-roopa": "roopa", "sarvam-tanya": "tanya" };
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
   const key = process.env.SARVAM_API_KEY;
