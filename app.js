@@ -65,26 +65,15 @@ const tools = {
 };
 
 // ---------- speech out ----------
-// Full Sarvam Bulbul v3 female catalog (Shajid wants every option to pick
-// from). Liked after testing: Ishita, Ritu, Suhani (marked). No browser
-// voices in the list anymore, incl. English UK. Voice changes ONLY the
-// speaker - reply language always follows the customer (see api/chat.js;
-// voice is not even sent to the chat API).
+// Final four Sarvam voices chosen by Shajid after testing the full
+// catalog: Ishita (default), Ritu, Suhani, Roopa. No browser voices in
+// the list. Voice changes ONLY the speaker - reply language always
+// follows the customer (voice is not sent to the chat API).
 const SARVAM_VOICES = [
   { id:"sarvam-ishita", label:"Ishita (Sarvam) \u2605 liked, default", sarvam:true },
   { id:"sarvam-ritu", label:"Ritu (Sarvam) \u2605 liked", sarvam:true },
   { id:"sarvam-suhani", label:"Suhani (Sarvam) \u2605 liked", sarvam:true },
-  { id:"sarvam-priya", label:"Priya (Sarvam)", sarvam:true },
-  { id:"sarvam-neha", label:"Neha (Sarvam)", sarvam:true },
-  { id:"sarvam-pooja", label:"Pooja (Sarvam)", sarvam:true },
-  { id:"sarvam-simran", label:"Simran (Sarvam)", sarvam:true },
-  { id:"sarvam-kavya", label:"Kavya (Sarvam)", sarvam:true },
-  { id:"sarvam-shreya", label:"Shreya (Sarvam)", sarvam:true },
   { id:"sarvam-roopa", label:"Roopa (Sarvam)", sarvam:true },
-  { id:"sarvam-tanya", label:"Tanya (Sarvam)", sarvam:true },
-  { id:"sarvam-shruti", label:"Shruti (Sarvam)", sarvam:true },
-  { id:"sarvam-kavitha", label:"Kavitha (Sarvam)", sarvam:true },
-  { id:"sarvam-rupali", label:"Rupali (Sarvam)", sarvam:true },
 ];
 function voiceProfiles() { return SARVAM_VOICES; }
 function currentProfile() {
