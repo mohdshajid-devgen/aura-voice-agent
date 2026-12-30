@@ -65,40 +65,30 @@ const tools = {
 };
 
 // ---------- speech out ----------
-// Voice list (Shajid's pick after testing, round 2): Ishita + Ritu kept;
-// Simran (too loud), Neha and Shreya removed. Suhani/Pooja/Roopa/Tanya
-// added to try — Sarvam has many more voices beyond these. Plus the
-// browser English UK (en-GB) voice he liked.
+// Full Sarvam Bulbul v3 female catalog (Shajid wants every option to pick
+// from). Liked after testing: Ishita, Ritu, Suhani (marked). No browser
+// voices in the list anymore, incl. English UK. Voice changes ONLY the
+// speaker - reply language always follows the customer (see api/chat.js;
+// voice is not even sent to the chat API).
 const SARVAM_VOICES = [
-  { id:"sarvam-ishita", label:"Ishita (Sarvam, default)", sarvam:true },
-  { id:"sarvam-ritu", label:"Ritu (Sarvam)", sarvam:true },
-  { id:"sarvam-suhani", label:"Suhani (Sarvam)", sarvam:true },
+  { id:"sarvam-ishita", label:"Ishita (Sarvam) \u2605 liked, default", sarvam:true },
+  { id:"sarvam-ritu", label:"Ritu (Sarvam) \u2605 liked", sarvam:true },
+  { id:"sarvam-suhani", label:"Suhani (Sarvam) \u2605 liked", sarvam:true },
+  { id:"sarvam-priya", label:"Priya (Sarvam)", sarvam:true },
+  { id:"sarvam-neha", label:"Neha (Sarvam)", sarvam:true },
   { id:"sarvam-pooja", label:"Pooja (Sarvam)", sarvam:true },
+  { id:"sarvam-simran", label:"Simran (Sarvam)", sarvam:true },
+  { id:"sarvam-kavya", label:"Kavya (Sarvam)", sarvam:true },
+  { id:"sarvam-shreya", label:"Shreya (Sarvam)", sarvam:true },
   { id:"sarvam-roopa", label:"Roopa (Sarvam)", sarvam:true },
   { id:"sarvam-tanya", label:"Tanya (Sarvam)", sarvam:true },
+  { id:"sarvam-shruti", label:"Shruti (Sarvam)", sarvam:true },
+  { id:"sarvam-kavitha", label:"Kavitha (Sarvam)", sarvam:true },
+  { id:"sarvam-rupali", label:"Rupali (Sarvam)", sarvam:true },
 ];
-function ukVoice() {
-  // Android Chrome may report the UK voice by name ("English (United
-  // Kingdom)", "Google UK English Female") with lang en_GB/en-GB, or the
-  // list may load late — match lang OR name, re-resolved at speak time.
-  const vs = speechSynthesis.getVoices().filter(v =>
-    /en[-_]GB/i.test(v.lang) || /(uk english|united kingdom|great britain|en[-_]gb)/i.test(v.name));
-  if (!vs.length) return null;
-  const score = v => { const n = v.name.toLowerCase(); let r = 0;
-    if (/(female|sonia|libby|hazel|serena|kate|google uk english female)/.test(n)) r -= 4;
-    if (/(natural|neural|online|google)/.test(n)) r -= 2;
-    if (/(male|ryan|george|daniel|arthur)/.test(n)) r += 5;
-    return r; };
-  return [...vs].sort((a,b) => score(a)-score(b))[0];
-}
-function voiceProfiles() {
-  const uk = ukVoice();
-  return [...SARVAM_VOICES,
-    { id:"browser-en-gb", label:`English UK (en-GB, browser${uk ? " — " + uk.name : ""})`, voiceName: uk?.name || null, pitch:1, rateMul:1 }];
-}
+function voiceProfiles() { return SARVAM_VOICES; }
 function currentProfile() {
   const ps = voiceProfiles();
-  // Old saved voices (Priya/Kavya/pitch variants) no longer exist -> Ishita.
   return ps.find(p => p.id === settings.voice)
     || ps.find(p => p.id === "sarvam-ishita") || ps[0];
 }
@@ -107,17 +97,15 @@ function fillVoices() {
   const sel = $("voice"); if (!sel) return;
   const keep = currentProfile()?.id;
   sel.innerHTML = ps.map(p => `<option value="${p.id}">${p.label}</option>`).join("");
-  if (keep) sel.value = keep; // preserve the manager's choice, always
+  if (keep) sel.value = keep;
 }
-speechSynthesis.onvoiceschanged = fillVoices; fillVoices();
+fillVoices();
 function bestBaseVoice(text) {
-  const uk = ukVoice(); if (uk) return uk; // only browser voice we keep
+  // Emergency fallback only (Sarvam unreachable): any browser voice, so
+  // the link never goes silent. Not a selectable option.
   const vs = rawVoices(); if (!vs.length) return null;
   const devanagari = /[\u0900-\u097F]/.test(text);
-  const female = v => /(neerja|heera|swara|kalpana|female|zira|aria|jenny|samantha|google)/i.test(v.name);
-  const pick = pred => vs.filter(pred).sort((a,b) => (female(b)-female(a)))[0];
-  // Devanagari Hindi -> hi-IN voice; English/Hinglish (Roman) -> en-IN
-  // voice, which pronounces Roman Hindi far more naturally than hi-IN.
+  const pick = pred => vs.filter(pred)[0];
   return (devanagari ? pick(v => /^hi/i.test(v.lang)) : pick(v => /en[-_]IN/i.test(v.lang)))
     || pick(v => /^en/i.test(v.lang)) || pick(v => /^hi/i.test(v.lang)) || vs[0];
 }
@@ -130,7 +118,7 @@ function stopVoice(){ speechSynthesis.cancel(); if(currentAudio){ try{currentAud
 async function speakSarvam(text, prof, mySeq, finish){
   // Sentence chunks: fetch/play the first chunk fast, prefetch the rest
   // while it plays, so Aria starts speaking sooner (latency budget).
-  const lang = /[\u0900-\u097F]/.test(text) || /\b(hai|kitna|mera|meri|kya|nahi|kar|do|batao|chahiye|aap|mujhe|order ka)\b/i.test(text) ? "hi-IN" : "en-IN";
+  const lang = /[\u0900-\u097F]/.test(text) || /\b(hai|hain|kitna|kitne|mera|meri|kya|nahi|kar|karo|do|batao|batati|chahiye|aap|mujhe|zaroor|bilkul|par|se|ka|ki|ke|mein|aur|lagta|hoga|dhanyavaad|shukriya)\b/i.test(text) ? "hi-IN" : "en-IN"; // language from reply text, never from selected voice
   const chunks = speakable(text).match(/[^.!?।]+[.!?।]?/g)?.map(c=>c.trim()).filter(Boolean) || [text];
   const fetchChunk = async (chunk) => {
     const r = await fetch("/api/tts",{method:"POST",headers:{"Content-Type":"application/json"},
@@ -172,11 +160,9 @@ function speakBrowserChunks(text, prof, mySeq, finish){
   let remaining = chunks.length;
   chunks.forEach((chunk, i) => {
     const u = new SpeechSynthesisUtterance(chunk);
-    let v = prof?.id === "browser-en-gb" ? ukVoice()
-      : prof?.voiceName ? vs.find(x => x.name === prof.voiceName) : bestBaseVoice(chunk);
+    let v = bestBaseVoice(chunk);
     if (v) { u.voice = v; u.lang = v.lang; }
-    else u.lang = prof?.id === "browser-en-gb" ? "en-GB"
-      : /[\u0900-\u097F]/.test(chunk) ? "hi-IN" : "en-IN";
+    else u.lang = /[\u0900-\u097F]/.test(chunk) ? "hi-IN" : "en-IN";
     u.pitch = prof?.pitch ?? 1;
     u.rate = Math.min(2, Math.max(0.5, Number(settings.speed) * (prof?.rateMul ?? 1) * (i === 0 ? 1 : 0.99)));
     u.onend = u.onerror = () => { if (--remaining <= 0) finish(); };
@@ -228,7 +214,8 @@ async function askBrain() {
     let data;
     try {
       const r = await fetch("/api/chat", { method:"POST", headers:{ "Content-Type":"application/json" },
-        body: JSON.stringify({ messages: call.messages, settings }) });
+        // voice deliberately NOT sent: speaker must never affect reply language
+        body: JSON.stringify({ messages: call.messages, settings: { tone:settings.tone, language:settings.language, replyLength:settings.replyLength, customInstructions:settings.customInstructions } }) });
       data = await r.json();
       if (!r.ok) throw new Error(data.error || "Provider error");
     } catch (e) {
