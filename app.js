@@ -61,13 +61,33 @@ function speak(text, done) {
   setStatus("Speaking"); $("orb").className = "speaking";
   let finished=false;
   u.onend = u.onerror = () => { if(finished || mySeq !== speakSeq) return; finished=true; ariaSpeaking=false;
-    $("orb").className = call ? "listening" : ""; if (call) setStatus("Listening");
+    $("orb").className = call ? "listening" : ""; if (call) setStatus("Listening"); else updateMic();
     resumeRecog(); done && done(); };
   speechSynthesis.speak(u);
 }
 
 // ---------- call flow ----------
-function setStatus(s) { $("status").textContent = s; }
+function setStatus(s) { $("status").textContent = s; updateMic(); }
+// Mic button shows what a tap will do right now.
+function updateMic() {
+  const btn = $("micBtn"), label = $("micLabel"); if (!btn) return;
+  btn.className = ariaSpeaking ? "interrupt" : (call ? "listening" : "");
+  label.textContent = ariaSpeaking ? "Tap mic to interrupt Aria"
+    : call ? "Listening — speak now" : "Tap mic to talk";
+}
+// Tap-to-talk: while Aria speaks, stop her and listen (echo guard stays:
+// recognition only resumes after her voice is off). No call yet: start one.
+function micTap() {
+  if (ariaSpeaking) {
+    speakSeq++; speechSynthesis.cancel(); ariaSpeaking = false;
+    $("orb").className = call ? "listening" : "";
+    if (call) { setStatus("Listening"); resumeRecog(); armSilence(); }
+    else updateMic();
+    return;
+  }
+  if (!call) { startCall(); return; }
+  setStatus("Listening"); resumeRecog(); armSilence();
+}
 function addTurn(who, text, ms) {
   const t = new Date().toLocaleTimeString();
   call.transcript.push({ who, text, at: t, ...(ms ? { response_ms: ms } : {}) });
@@ -113,7 +133,7 @@ function userSaid(text, typed=false) {
   checkedIn = false; $("error").textContent = "";
   addTurn("Customer", text);
   call.messages.push({ role:"user", content:text });
-  speechSynthesis.cancel(); // interruption: stop talking, listen
+  speakSeq++; speechSynthesis.cancel(); ariaSpeaking = false; // interruption: stop talking, listen
   askBrain();
 }
 function armSilence() {
@@ -204,6 +224,8 @@ function sendTyped(){ const v=$("typed").value.trim(); if(!v) return; $("typed")
   if(!call) startCall({silent:true}); userSaid(v, true); }
 $("typed").onkeydown = e => { if (e.key === "Enter") sendTyped(); };
 $("sendBtn").onclick = sendTyped;
-$("orb").onclick = () => { if (ariaSpeaking) { speakSeq++; speechSynthesis.cancel(); ariaSpeaking=false; setStatus("Listening"); resumeRecog(); } };
+$("micBtn").onclick = micTap;
+$("orb").onclick = micTap; // bonus shortcut; the mic button is the clear way
+updateMic();
 $("resetData").onclick = () => { orders = structuredClone(SAMPLE_ORDERS); store.set("aria_orders", orders); renderOrders(); };
 bindSettings(); renderOrders(); renderHistory();
