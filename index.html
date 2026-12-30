@@ -7,13 +7,13 @@
 <main>
 <section class="card call">
   <div id="orb"></div>
-  <p id="hint">Click Start Call and speak with Aria. English, Hindi or Hinglish.</p>
+  <p id="hint">Click Start Call, then tap the mic whenever you want to speak. English, Hindi or Hinglish.</p>
   <div class="row"><button id="startBtn" class="primary">Start Call</button>
   <button id="endBtn" disabled>End Call</button></div>
   <div class="mic-wrap"><button id="micBtn" aria-label="Tap to talk. Tap while Aria is speaking to interrupt her.">
     <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
   </button><span id="micLabel">Tap mic to talk</span></div>
-  <div class="row typed-row"><input id="typed" placeholder="Type your question here"><button id="sendBtn" class="primary">Send</button></div><p class="note">While Aria is speaking, tap the mic button — she will stop and listen to you.</p>
+  <div class="row typed-row"><input id="typed" placeholder="Type your question here"><button id="sendBtn" class="primary">Send</button></div><p class="note">The mic opens only when you tap it — it never turns on by itself. While Aria is speaking, tap the mic and she will stop and listen to you.</p>
   <p id="error" class="error"></p>
   <div id="handoff" class="handoff" hidden></div>
   <h3>Live transcript</h3><div id="transcript"></div>
@@ -29,7 +29,7 @@
   <label>Custom instructions<textarea id="custom" rows="3" placeholder="e.g. Tell customers about this week's offer, 10% off orders above Rs 999."></textarea></label>
   <p class="note">Speed and tone apply from Aria's next reply, even mid-call. Brand policy always wins over custom instructions.</p>
   <button id="resetSettings">Reset to default</button>
-  <h3>Test helper — sample orders</h3><div id="orders"></div>
+  <h3>Test helper — sample orders</h3><p class="note">Tap an order to fill the question box with a ready-to-send question.</p><div id="orders"></div>
   <button id="resetData">Reset demo data</button>
 </section>
 <section class="card wide">
