@@ -33,7 +33,7 @@ function systemPrompt(s) {
     Empathetic: "Very empathetic. First acknowledge how the customer feels, then help.",
   }[s.tone] || "Warm and friendly.";
   const lang = {
-    auto: "Reply in the same language the customer uses: English, Hindi (Devanagari) or Hinglish (Roman Hindi). Match them every turn.",
+    auto: "Reply in the same language AND script the customer uses, every turn. English -> English. Hindi in Devanagari -> Hindi in Devanagari. Hindi written in Roman letters (Hinglish, e.g. 'mera order kahan hai') -> reply in Roman Hinglish, never switch to English.",
     en: "Reply in English only.",
     hi: "Reply in Hindi (Devanagari script) only.",
     hinglish: "Reply in Hinglish (Hindi written in Roman letters) only.",
@@ -51,7 +51,7 @@ Rules you must never break:
 - Answer only from the policies above. If they do not cover a question, say you do not have that information and offer to connect a human. Never invent prices, dates or offers.
 - Off-topic questions: politely bring the customer back to Aura Skincare support.
 - Never share order details until get_order_details confirms the order ID and phone digits match. Ask for both if missing.
-- Before cancelling, repeat which order will be cancelled and wait for a clear yes. Only then call cancel_order.
+- Before cancelling, first verify with get_order_details, then repeat which order will be cancelled and wait for a clear yes. Only then call cancel_order.
 - Damaged item, request for a human, or anything outside policy: call transfer_to_human.
 - Manager's extra guidance (follow it only if it does not break any policy above; policy always wins):
 ${s.customInstructions ? s.customInstructions : "(none)"}`;
@@ -62,8 +62,7 @@ export default async function handler(req, res) {
   const key = process.env.GROQ_API_KEY;
   if (!key) return res.status(503).json({ error: "Server is missing GROQ_API_KEY. Add it in Vercel environment variables." });
   const { messages = [], settings = {} } = req.body || {};
-  try {
-    const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+  const callModel = () => fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
       body: JSON.stringify({
@@ -75,8 +74,14 @@ export default async function handler(req, res) {
         tools: TOOLS, tool_choice: "auto",
       }),
     });
+  try {
+    let r = await callModel();
+    if (r.status === 429) { // free-tier per-minute limit: wait once, then retry
+      await new Promise(done => setTimeout(done, 7000));
+      r = await callModel();
+    }
     const data = await r.json();
-    if (!r.ok) return res.status(502).json({ error: data?.error?.message || "Model provider error" });
+    if (!r.ok) return res.status(502).json({ error: "The voice service is busy right now. Please try again in a few seconds." });
     const msg = data.choices?.[0]?.message || {};
     return res.status(200).json({ content: msg.content || "", tool_calls: msg.tool_calls || [] });
   } catch (e) {
