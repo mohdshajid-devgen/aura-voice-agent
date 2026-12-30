@@ -26,7 +26,16 @@ const TOOLS = [
     }, required: ["reason", "summary"] } } },
 ];
 
-function systemPrompt(s) {
+// Deterministic language detection from the customer's LAST message:
+// Hinglish questions must get Hinglish answers even in Formal tone
+// (the model kept slipping into English after a Hindi opener).
+function detectLang(messages){
+  const last=[...messages].reverse().find(m=>m.role==="user")?.content||"";
+  if(/[\u0900-\u097F]/.test(last)) return "hindi";
+  const hinglish=/\b(hai|hain|kitna|kitne|kya|mera|meri|mujhe|aap|nahi|batao|chahiye|karna|karo|do|hoga|wala|wali|kab|kaise|kyun|accha|theek|dhanyavaad|shukriya)\b/i;
+  return hinglish.test(last) ? "hinglish" : "english";
+}
+function systemPrompt(s, messages=[]) {
   // Tone must be unmistakable in the wording, not a mild hint: each tone
   // has its own openings, sentence style and banned habits, so switching
   // tone mid-call changes the very next reply in a way anyone can hear.
@@ -44,8 +53,13 @@ function systemPrompt(s) {
 - ALWAYS begin by acknowledging the customer's situation or feelings first, IN THE CUSTOMER'S LANGUAGE: English -> "I understand this can be worrying."; Hinglish -> "Main samajh sakti hun, ye pareshaani wali baat hai."; Hindi -> "मैं समझ सकती हूँ।" - even for simple questions, acknowledge first, then give the fact.
 - Soft reassuring words ("do not worry", "we will sort this out together"). Never sound brisk, cheerful or official.`,
   }[s.tone] || "TONE = FRIENDLY. Warm, cheerful, contractions, simple words.";
+  const detected = detectLang(messages);
   const lang = {
-    auto: "LANGUAGE RULE (overrides every example above): reply in the same language AND script the customer uses, every turn. English -> English only. Hindi in Devanagari -> Devanagari only. Hindi in Roman letters (Hinglish, e.g. 'delivery charge kitna hai') -> Roman Hinglish only: Roman letters, Hindi words, NO Devanagari script and NO full English sentences.",
+    auto: detected==="hinglish"
+      ? "LANGUAGE = HINGLISH (customer wrote Hindi in Roman letters). EVERY sentence of your reply must be Hinglish: Hindi words in Roman letters, e.g. 'Ji zaroor, 499 rupees ya usse zyada ke order par delivery bilkul free hai, usse kam par 50 rupees lagta hai.' English words only for brand/product terms. NO full English sentences, NO Devanagari. A Hindi opener followed by English is WRONG."
+      : detected==="hindi"
+      ? "LANGUAGE = HINDI. Reply only in Hindi, Devanagari script."
+      : "LANGUAGE = ENGLISH. Reply only in English.",
     en: "Reply in English only.",
     hi: "Reply in Hindi (Devanagari script) only.",
     hinglish: "Reply in Hinglish (Hindi written in Roman letters) only.",
@@ -89,7 +103,7 @@ export default async function handler(req, res) {
         // gpt-oss-20b is Groq's recommended fast replacement.
         model: process.env.GROQ_MODEL || "openai/gpt-oss-20b",
         temperature: 0.65, max_tokens: 600, reasoning_effort: "low",
-        messages: [{ role: "system", content: systemPrompt(settings) }, ...messages],
+        messages: [{ role: "system", content: systemPrompt(settings, messages) }, ...messages],
         tools: TOOLS, tool_choice: "auto",
       }),
     });
