@@ -65,18 +65,24 @@ const tools = {
 };
 
 // ---------- speech out ----------
-// Voice list (Shajid's pick after testing): Sarvam voices only, plus the
-// browser English (UK) voice he liked. Ishita is the default. Priya/Kavya
-// and the old pitch variants were removed because they sounded poor.
+// Voice list (Shajid's pick after testing, round 2): Ishita + Ritu kept;
+// Simran (too loud), Neha and Shreya removed. Suhani/Pooja/Roopa/Tanya
+// added to try — Sarvam has many more voices beyond these. Plus the
+// browser English UK (en-GB) voice he liked.
 const SARVAM_VOICES = [
   { id:"sarvam-ishita", label:"Ishita (Sarvam, default)", sarvam:true },
-  { id:"sarvam-simran", label:"Simran (Sarvam)", sarvam:true },
   { id:"sarvam-ritu", label:"Ritu (Sarvam)", sarvam:true },
-  { id:"sarvam-neha", label:"Neha (Sarvam)", sarvam:true },
-  { id:"sarvam-shreya", label:"Shreya (Sarvam)", sarvam:true },
+  { id:"sarvam-suhani", label:"Suhani (Sarvam)", sarvam:true },
+  { id:"sarvam-pooja", label:"Pooja (Sarvam)", sarvam:true },
+  { id:"sarvam-roopa", label:"Roopa (Sarvam)", sarvam:true },
+  { id:"sarvam-tanya", label:"Tanya (Sarvam)", sarvam:true },
 ];
 function ukVoice() {
-  const vs = speechSynthesis.getVoices().filter(v => /en[-_]GB/i.test(v.lang));
+  // Android Chrome may report the UK voice by name ("English (United
+  // Kingdom)", "Google UK English Female") with lang en_GB/en-GB, or the
+  // list may load late — match lang OR name, re-resolved at speak time.
+  const vs = speechSynthesis.getVoices().filter(v =>
+    /en[-_]GB/i.test(v.lang) || /(uk english|united kingdom|great britain|en[-_]gb)/i.test(v.name));
   if (!vs.length) return null;
   const score = v => { const n = v.name.toLowerCase(); let r = 0;
     if (/(female|sonia|libby|hazel|serena|kate|google uk english female)/.test(n)) r -= 4;
@@ -88,7 +94,7 @@ function ukVoice() {
 function voiceProfiles() {
   const uk = ukVoice();
   return [...SARVAM_VOICES,
-    { id:"browser-en-gb", label:"English UK (browser)", voiceName: uk?.name || null, pitch:1, rateMul:1 }];
+    { id:"browser-en-gb", label:`English UK (en-GB, browser${uk ? " — " + uk.name : ""})`, voiceName: uk?.name || null, pitch:1, rateMul:1 }];
 }
 function currentProfile() {
   const ps = voiceProfiles();
@@ -166,9 +172,11 @@ function speakBrowserChunks(text, prof, mySeq, finish){
   let remaining = chunks.length;
   chunks.forEach((chunk, i) => {
     const u = new SpeechSynthesisUtterance(chunk);
-    let v = prof?.voiceName ? vs.find(x => x.name === prof.voiceName) : bestBaseVoice(chunk);
+    let v = prof?.id === "browser-en-gb" ? ukVoice()
+      : prof?.voiceName ? vs.find(x => x.name === prof.voiceName) : bestBaseVoice(chunk);
     if (v) { u.voice = v; u.lang = v.lang; }
-    else u.lang = /[\u0900-\u097F]/.test(chunk) ? "hi-IN" : "en-IN";
+    else u.lang = prof?.id === "browser-en-gb" ? "en-GB"
+      : /[\u0900-\u097F]/.test(chunk) ? "hi-IN" : "en-IN";
     u.pitch = prof?.pitch ?? 1;
     u.rate = Math.min(2, Math.max(0.5, Number(settings.speed) * (prof?.rateMul ?? 1) * (i === 0 ? 1 : 0.99)));
     u.onend = u.onerror = () => { if (--remaining <= 0) finish(); };
