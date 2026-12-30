@@ -56,12 +56,38 @@ const tools = {
 };
 
 // ---------- speech out ----------
-function voices() { return speechSynthesis.getVoices().filter(v => /en|hi/i.test(v.lang)); }
+// Voice profiles: real browser voices PLUS pitch variants, so there are
+// always at least 3 clearly different voices even on a phone that ships
+// only one TTS voice (common on Android). Selection is a profile id and
+// is never reset by voiceschanged (that reset made every voice sound same).
+function rawVoices() { return speechSynthesis.getVoices().filter(v => /^(en|hi)/i.test(v.lang)); }
+function voiceProfiles() {
+  const vs = rawVoices();
+  const rank = v => (/en[-_]IN/i.test(v.lang) ? 0 : /hi/i.test(v.lang) ? 1 : /en/i.test(v.lang) ? 2 : 3);
+  const sorted = [...vs].sort((a, b) => rank(a) - rank(b));
+  const profiles = sorted.slice(0, 6).map(v => ({
+    id: "v:" + v.name, label: `${v.name} (${v.lang})`, voiceName: v.name, pitch: 1, rateMul: 1,
+  }));
+  // Guaranteed-distinct variants on the best available base voice.
+  profiles.push(
+    { id: "aria-bright", label: "Aria Bright (higher pitch)", voiceName: null, pitch: 1.4, rateMul: 1.03 },
+    { id: "aria-calm", label: "Aria Calm (soft, slower)", voiceName: null, pitch: 0.85, rateMul: 0.92 },
+    { id: "aria-deep", label: "Aria Deep (lower pitch)", voiceName: null, pitch: 0.6, rateMul: 0.97 },
+  );
+  return profiles;
+}
+function currentProfile() {
+  const ps = voiceProfiles();
+  // Back-compat: old saved value was a plain voice name.
+  return ps.find(p => p.id === settings.voice)
+    || ps.find(p => p.voiceName === settings.voice) || ps[0];
+}
 function fillVoices() {
-  const vs = voices(); if (!vs.length) return;
-  $("voice").innerHTML = vs.slice(0, 12).map(v => `<option value="${v.name}">${v.name} (${v.lang})</option>`).join("");
-  if (settings.voice && vs.some(v => v.name === settings.voice)) $("voice").value = settings.voice;
-  settings.voice = $("voice").value;
+  const ps = voiceProfiles();
+  const sel = $("voice"); if (!sel) return;
+  const keep = currentProfile()?.id;
+  sel.innerHTML = ps.map(p => `<option value="${p.id}">${p.label}</option>`).join("");
+  if (keep) sel.value = keep; // preserve the manager's choice, always
 }
 speechSynthesis.onvoiceschanged = fillVoices; fillVoices();
 function speak(text, done) {
@@ -69,8 +95,18 @@ function speak(text, done) {
   lastAriaTexts = [...lastAriaTexts.slice(-2), text];
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
-  u.rate = Number(settings.speed); u.lang = /[\u0900-\u097F]/.test(text) ? "hi-IN" : "en-IN";
-  const v = voices().find(x => x.name === settings.voice); if (v) u.voice = v;
+  const prof = currentProfile();
+  const vs = rawVoices();
+  let v = prof?.voiceName ? vs.find(x => x.name === prof.voiceName) : null;
+  if (!v) { // pitch-variant profile: best base voice for the text's language
+    const hindi = /[\u0900-\u097F]/.test(text);
+    v = vs.find(x => hindi ? /^hi/i.test(x.lang) : /en[-_]IN/i.test(x.lang))
+      || vs.find(x => /^en/i.test(x.lang)) || vs[0] || null;
+  }
+  if (v) { u.voice = v; u.lang = v.lang; }
+  else u.lang = /[\u0900-\u097F]/.test(text) ? "hi-IN" : "en-IN";
+  u.pitch = prof?.pitch ?? 1;
+  u.rate = Math.min(2, Math.max(0.5, Number(settings.speed) * (prof?.rateMul ?? 1)));
   setStatus("Speaking"); $("orb").className = "speaking";
   let finished=false;
   u.onend = u.onerror = () => { if(finished || mySeq !== speakSeq) return; finished=true; ariaSpeaking=false;
@@ -225,12 +261,18 @@ function bindSettings() {
   const map = { speed:"speed", tone:"tone", voice:"voice", language:"language", replyLength:"replyLength", custom:"customInstructions" };
   for (const [id, key] of Object.entries(map)) {
     if (id !== "voice") $(id).value = settings[key] ?? $(id).value;
-    $(id).oninput = e => { settings[key] = id === "speed" ? Number(e.target.value) : e.target.value;
+    // Both events: some mobile browsers fire change but not input on
+    // <select>, which silently dropped tone/voice changes mid-call.
+    const apply = e => { settings[key] = id === "speed" ? Number(e.target.value) : e.target.value;
       $("speedVal").textContent = Number(settings.speed).toFixed(2).replace(/0$/,"") + "x";
       store.set("aria_settings", settings); };
+    $(id).oninput = apply; $(id).onchange = apply;
   }
+  fillVoices(); // restore saved voice profile into the dropdown
   $("speedVal").textContent = Number(settings.speed).toFixed(2).replace(/0$/,"") + "x";
-  $("previewVoice").onclick = () => speak("Hello, I am Aria from Aura Skincare. How can I help you today?");
+  const preview = () => speak("Hello, I am Aria from Aura Skincare. How can I help you today?");
+  $("previewVoice").onclick = preview;
+  $("voice").addEventListener("change", preview); // hear the new voice at once
   $("resetSettings").onclick = () => { settings = { speed:1, tone:"Friendly", voice:settings.voice, language:"auto", replyLength:"Short", customInstructions:"" };
     store.set("aria_settings", settings); bindSettings(); };
 }
