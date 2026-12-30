@@ -11,6 +11,7 @@ let call = null, recog = null, silenceTimer = null, checkedIn = false;
 let ariaSpeaking = false, speakSeq = 0, lastAriaTexts = [], recogWanted = false;
 let currentAudio = null;
 let listening = false, userHasSpoken = false, thinking = false, lastSpeechAt = 0;
+let recogRunning = false, interimText = "", bargeCaptureUntil = 0;
 // Natural call (PDF): no button press per turn. Recognition is paused
 // while Aria speaks, then auto-resumes after a short echo-settling delay.
 let autoListen = true, resumeTimer = null;
@@ -28,11 +29,17 @@ function scheduleAutoListen(delay=650){
 // Auto-listen after Aria finishes (natural call), echo-safe: recognition
 // never runs while she speaks, resumes after a delay, and transcripts
 // matching her last words are ignored in userSaid/isEcho.
-function startListening(){
-  if(!call || ariaSpeaking) return;
+function startListening(attempt=0){
+  if(!call || ariaSpeaking || recogRunning) return;
   if(!recog){ $("error").textContent = "⚠️ Speech recognition needs Chrome. You can type below instead."; return; }
   recogWanted=true; listening=true; setStatus("Listening"); $("orb").className="listening";
-  try{ recog.start(); }catch{}
+  // Chrome throws InvalidStateError if start() is called while the
+  // previous (aborted) session is still closing - exactly what happens
+  // on barge-in. The old code swallowed that and never listened again,
+  // so the interrupting sentence vanished. Retry until it opens.
+  try{ recog.start(); }
+  catch{ if(attempt < 10 && call && !ariaSpeaking)
+    setTimeout(()=>startListening(attempt+1), 180); }
 }
 function stopListening(){
   recogWanted=false; listening=false; try{ recog && recog.stop(); }catch{}
@@ -89,8 +96,12 @@ function bargeIn(){
   if (!call || !ariaSpeaking) return;
   speakSeq++; stopVoice(); ariaSpeaking = false;
   clearTimeout(silenceTimer);
+  // The customer is ALREADY speaking - open recognition immediately
+  // (no settling delay) and mark a capture window so the echo guard
+  // cannot discard their first words as Aria's own voice.
+  bargeCaptureUntil = Date.now() + 10000; interimText = "";
   setStatus("Listening"); $("orb").className = "listening"; updateMic();
-  setTimeout(startListening, 150); // capture the rest of their sentence
+  startListening();
 }
 
 // ---------- tools: rules live in code ----------
@@ -237,12 +248,7 @@ function updateMic() {
 function micTap() {
   if (!call) { startCall(); return; }
   autoListen = true; // a tap also re-enables natural auto-listen
-  if (ariaSpeaking) {
-    speakSeq++; stopVoice(); ariaSpeaking = false;
-    clearTimeout(silenceTimer);
-    setTimeout(startListening, 250); // let her voice fully stop first
-    updateMic(); return;
-  }
+  if (ariaSpeaking) { bargeIn(); return; } // same capture path as voice barge-in
   if (listening) { autoListen = false; stopListening(); armSilence(); return; } // tap while listening = mute auto-listen
   startListening();
 }
@@ -289,8 +295,11 @@ async function askBrain() {
 }
 function userSaid(text, typed=false) {
   if (!call || !text.trim()) return;
-  if (!typed && (ariaSpeaking || isEcho(text))) { scheduleAutoListen(400); return; } // her own voice / noise, ignore
+  // Echo guard, but never during a barge-in capture window: those are
+  // the customer's interrupting words, even if some match Aria's.
+  if (!typed && (ariaSpeaking || (isEcho(text) && Date.now() > bargeCaptureUntil))) { scheduleAutoListen(400); return; }
   if (!typed && norm(text).join("").length < 3) { scheduleAutoListen(400); return; } // background blip
+  bargeCaptureUntil = 0; interimText = "";
   checkedIn = false; userHasSpoken = true; lastSpeechAt = Date.now();
   listening = false; recogWanted = false; pauseRecog();
   clearTimeout(silenceTimer); $("error").textContent = "";
@@ -330,22 +339,35 @@ function startCall(opts={}) {
   if(!opts.silent) speak(greet); else setStatus("Your turn");
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { $("error").textContent = "⚠️ Speech recognition needs Chrome. You can type below instead."; return; }
-  recog = new SR(); recog.continuous = false; recog.interimResults = false;
+  recog = new SR(); recog.continuous = false; recog.interimResults = true; // interim = pre-roll for barge-in words
   recog.lang = settings.language === "hi" ? "hi-IN" : "en-IN";
+  recog.onstart = () => { recogRunning = true; };
   recog.onresult = e => { if (ariaSpeaking) return; const r = e.results[e.results.length-1];
+    if (!r.isFinal) { interimText = r[0].transcript; return; } // keep partial words
+    interimText = "";
     // Background noise guard: final transcript, enough substance, and
     // confidence when the browser reports it (Android often reports 0).
-    if (r.isFinal && (r[0].confidence === 0 || r[0].confidence >= 0.4)) userSaid(r[0].transcript);
-    else if (r.isFinal) scheduleAutoListen(400); };
-  recog.onerror = e => { listening = false; recogWanted = false;
+    if (r[0].confidence === 0 || r[0].confidence >= 0.4) userSaid(r[0].transcript);
+    else scheduleAutoListen(400); };
+  recog.onerror = e => { listening = false; recogWanted = false; recogRunning = false;
+    // Aborted/no-speech during barge-in capture: reopen at once so the
+    // rest of the interrupting sentence is still heard.
+    if ((e.error === "aborted" || e.error === "no-speech") && call && !ariaSpeaking
+        && Date.now() < bargeCaptureUntil) { setTimeout(startListening, 120); return; }
     if (e.error === "not-allowed")
       $("error").textContent = "⚠️ Microphone is blocked. Allow it in the browser, or type below.";
     else if (e.error === "no-speech" && call) scheduleAutoListen(500); // keep natural call open quietly
     if (call && !ariaSpeaking && e.error === "not-allowed") setStatus("Your turn"); };
   // Natural call: when one recognition burst ends, quietly resume
   // listening (unless Aria is speaking/thinking or user muted via mic tap).
-  recog.onend = () => { listening = false; recogWanted = false;
-    if (call && !ariaSpeaking && !thinking) scheduleAutoListen(350); };
+  recog.onend = () => { listening = false; recogWanted = false; recogRunning = false;
+    // Android often ends a burst with only interim words and no final,
+    // especially right after barge-in. Submit those words instead of
+    // dropping the customer's sentence.
+    if (call && !ariaSpeaking && interimText.trim().length >= 3) {
+      const t = interimText; interimText = ""; userSaid(t); return; }
+    if (call && !ariaSpeaking && !thinking)
+      scheduleAutoListen(Date.now() < bargeCaptureUntil ? 60 : 350); };
 }
 function endCall() {
   if (!call) return;
