@@ -24,6 +24,29 @@ function hasEnglishWord(roman) {
   return words.some(w => ENGLISH.has(w) && !HINDI_ROMAN.has(w));
 }
 
+// Sarvam codemix sometimes returns mixed script ("delivery charges
+// बताओ"). Shajid's rule: English word present -> whole transcript in
+// Roman Hinglish. Transliterate any Devanagari words left in the Roman
+// transcript (common words first, then a simple sound mapping).
+const DEVA_WORDS = { "बताओ":"batao","बताइए":"bataiye","बताना":"batana","है":"hai","हैं":"hain","क्या":"kya","कितना":"kitna","कितने":"kitne","मेरा":"mera","मेरी":"meri","मुझे":"mujhe","आप":"aap","नहीं":"nahi","चाहिए":"chahiye","कब":"kab","कैसे":"kaise","क्यों":"kyun","कहाँ":"kahan","करो":"karo","करना":"karna","होगा":"hoga","वाला":"wala","वाली":"wali","अच्छा":"accha","ठीक":"theek","धन्यवाद":"dhanyavaad","शुक्रिया":"shukriya","मिलेगा":"milega","आएगा":"aayega","लगेगा":"lagega","आज":"aaj","कल":"kal","पैसा":"paisa","पैसे":"paise","रुपये":"rupaye","सामान":"samaan","घर":"ghar","नाम":"naam","पता":"pata","भेजो":"bhejo","बोलिए":"boliye","सुनिए":"suniye","देखो":"dekho","कृपया":"kripaya","ज़रूर":"zaroor","बिल्कुल":"bilkul","समझ":"samajh","पार्सल":"parcel","ऑर्डर":"order" };
+const DEVA_MAP = { "अ":"a","आ":"aa","इ":"i","ई":"ee","उ":"u","ऊ":"oo","ए":"e","ऐ":"ai","ओ":"o","औ":"au","क":"k","ख":"kh","ग":"g","घ":"gh","ङ":"ng","च":"ch","छ":"chh","ज":"j","झ":"jh","ञ":"n","ट":"t","ठ":"th","ड":"d","ढ":"dh","ण":"n","त":"t","थ":"th","द":"d","ध":"dh","न":"n","प":"p","फ":"ph","ब":"b","भ":"bh","म":"m","य":"y","र":"r","ल":"l","व":"v","श":"sh","ष":"sh","स":"s","ह":"h","ड़":"d","ढ़":"dh","फ़":"f","ज़":"z","क़":"q","ा":"aa","ि":"i","ी":"ee","ु":"u","ू":"oo","े":"e","ै":"ai","ो":"o","ौ":"au","ं":"n","ँ":"n","ः":"h","्":"","ृ":"ri","ॉ":"o" };
+function devaToRoman(text) {
+  return text.replace(/[\u0900-\u097F]+/g, word => {
+    if (DEVA_WORDS[word]) return DEVA_WORDS[word];
+    let out = "", chars = [...word];
+    chars.forEach((c, i) => {
+      if (DEVA_MAP[c] !== undefined) {
+        out += DEVA_MAP[c];
+        // inherent "a" after a consonant unless a vowel sign/halant follows
+        const next = chars[i+1];
+        if ("कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसह".includes(c) &&
+            !(next && "ािीुूेैोौ्ंँःृॉ".includes(next)) && i < chars.length-1) out += "a";
+      }
+    });
+    return out.replace(/aa(?=[bcdfghjklmnpqrstvwxz])/g, "a");
+  });
+}
+
 async function transcribe(key, bytes, mode) {
   const form = new FormData();
   form.append("file", new Blob([bytes], { type: "audio/wav" }), "utterance.wav");
@@ -60,6 +83,9 @@ export default async function handler(req, res) {
     } else if (!roman && deva) {
       script = /[\u0900-\u097F]/.test(deva.transcript) ? "devanagari" : "roman";
     }
+    // English word present -> Roman Hinglish, never mixed script.
+    if (script === "roman" && /[\u0900-\u097F]/.test(chosen.transcript))
+      chosen = { ...chosen, transcript: devaToRoman(chosen.transcript) };
     return res.status(200).json({ transcript: chosen.transcript, language_code: chosen.language_code, script });
   } catch {
     return res.status(502).json({ error: "Could not reach Sarvam STT" });
