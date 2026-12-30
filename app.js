@@ -9,6 +9,7 @@ let settings = store.get("aria_settings", { speed:1, tone:"Friendly", voice:"", 
 let history = store.get("aria_history", []);
 let call = null, recog = null, silenceTimer = null, checkedIn = false;
 let ariaSpeaking = false, speakSeq = 0, lastAriaTexts = [], recogWanted = false;
+let currentAudio = null;
 let listening = false, userHasSpoken = false, thinking = false, lastSpeechAt = 0;
 // Natural call (PDF): no button press per turn. Recognition is paused
 // while Aria speaks, then auto-resumes after a short echo-settling delay.
@@ -78,9 +79,13 @@ function voiceProfiles() {
     if (/(male|david|ravi|hemant|prabhat)/.test(n)) r += 5;
     return r; };
   const sorted = [...vs].sort((a, b) => rank(a) - rank(b));
-  const profiles = sorted.slice(0, 6).map(v => ({
+  const profiles = [
+    { id:"sarvam-priya", label:"Aria Natural — Priya (Sarvam, recommended)", sarvam:true },
+    { id:"sarvam-ishita", label:"Aria Soft — Ishita (Sarvam)", sarvam:true },
+    { id:"sarvam-kavya", label:"Aria Bright Voice — Kavya (Sarvam)", sarvam:true },
+    ...sorted.slice(0, 4).map(v => ({
     id: "v:" + v.name, label: `${v.name} (${v.lang})`, voiceName: v.name, pitch: 1, rateMul: 1,
-  }));
+  }))];
   // Guaranteed-distinct variants on the best available base voice.
   profiles.push(
     { id: "aria-bright", label: "Aria Bright (warm, slightly higher)", voiceName: null, pitch: 1.15, rateMul: 1.02 },
@@ -94,7 +99,7 @@ function currentProfile() {
   // Back-compat: old saved value was a plain voice name.
   return ps.find(p => p.id === settings.voice)
     || ps.find(p => p.voiceName === settings.voice)
-    || ps.find(p => p.id === "aria-calm") || ps[0];
+    || ps.find(p => p.id === "sarvam-priya") || ps[0];
 }
 function fillVoices() {
   const ps = voiceProfiles();
@@ -119,20 +124,36 @@ function speakable(text) {
     .replace(/\bRs\.?\s?([\d,]+)/g, "$1 rupees").replace(/%/g, " percent")
     .replace(/ORD-(\d+)/gi, (m, d) => "order " + d.split("").join(" "));
 }
+function stopVoice(){ speechSynthesis.cancel(); if(currentAudio){ try{currentAudio.pause(); currentAudio.src="";}catch{} currentAudio=null; } }
+async function speakSarvam(text, prof, mySeq, finish){
+  try{
+    const lang = /[\u0900-\u097F]/.test(text) || /\b(hai|kitna|mera|meri|kya|nahi|kar|do|batao|chahiye|aap|mujhe|order ka)\b/i.test(text) ? "hi-IN" : "en-IN";
+    const r = await fetch("/api/tts",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({text:speakable(text),voice:prof.id,speed:settings.speed,language:lang})});
+    if(!r.ok) throw new Error("tts "+r.status);
+    const d = await r.json(); if(mySeq!==speakSeq) return;
+    const audio = new Audio("data:audio/mp3;base64,"+d.audio); currentAudio=audio;
+    audio.onended = audio.onerror = ()=>{ currentAudio=null; finish(); };
+    await audio.play();
+  }catch(e){ if(mySeq===speakSeq) speakBrowser(text, prof, mySeq, finish); }
+}
 function speak(text, done) {
   pauseRecog(); ariaSpeaking = true; const mySeq = ++speakSeq;
   lastAriaTexts = [...lastAriaTexts.slice(-2), text];
-  speechSynthesis.cancel();
+  stopVoice();
   const prof = currentProfile();
-  const vs = rawVoices();
-  // Sentence-by-sentence queue: natural pauses between sentences instead
-  // of one flat robotic run-on. Slight per-sentence rate easing.
-  const chunks = speakable(text).match(/[^.!?।]+[.!?।]?/g)?.map(c => c.trim()).filter(Boolean) || [text];
   setStatus("Speaking"); $("orb").className = "speaking";
-  let remaining = chunks.length, finished = false;
-  const finish = () => { if (finished || mySeq !== speakSeq) return; finished = true; ariaSpeaking = false;
-    $("orb").className = ""; if (call) setStatus("Listening"); else updateMic();
-    done && done(); scheduleAutoListen(); };
+  let finished=false;
+  const finish=()=>{ if(finished||mySeq!==speakSeq) return; finished=true; ariaSpeaking=false;
+    $("orb").className=""; if(call) setStatus("Listening"); else updateMic(); done&&done(); scheduleAutoListen(); };
+  if(prof?.sarvam){ speakSarvam(text, prof, mySeq, finish); return; }
+  speakBrowserChunks(text, prof, mySeq, finish);
+}
+function speakBrowser(text, prof, mySeq, finish){ speakBrowserChunks(text, prof, mySeq, finish); }
+function speakBrowserChunks(text, prof, mySeq, finish){
+  const vs = rawVoices();
+  const chunks = speakable(text).match(/[^.!?।]+[.!?।]?/g)?.map(c => c.trim()).filter(Boolean) || [text];
+  let remaining = chunks.length;
   chunks.forEach((chunk, i) => {
     const u = new SpeechSynthesisUtterance(chunk);
     let v = prof?.voiceName ? vs.find(x => x.name === prof.voiceName) : bestBaseVoice(chunk);
@@ -169,7 +190,7 @@ function micTap() {
   if (!call) { startCall(); return; }
   autoListen = true; // a tap also re-enables natural auto-listen
   if (ariaSpeaking) {
-    speakSeq++; speechSynthesis.cancel(); ariaSpeaking = false;
+    speakSeq++; stopVoice(); ariaSpeaking = false;
     clearTimeout(silenceTimer);
     setTimeout(startListening, 250); // let her voice fully stop first
     updateMic(); return;
@@ -226,7 +247,7 @@ function userSaid(text, typed=false) {
   clearTimeout(silenceTimer); $("error").textContent = "";
   addTurn("Customer", text);
   call.messages.push({ role:"user", content:text });
-  speakSeq++; speechSynthesis.cancel(); ariaSpeaking = false; // interruption: stop talking, listen
+  speakSeq++; stopVoice(); ariaSpeaking = false; // interruption: stop talking, listen
   askBrain();
 }
 // Silence check-in (PDF: check in once, then politely end) — but only
@@ -279,7 +300,7 @@ function startCall(opts={}) {
 function endCall() {
   if (!call) return;
   clearTimeout(silenceTimer); clearTimeout(resumeTimer); ariaSpeaking=false; thinking=false; recogWanted=false; listening=false;
-  userHasSpoken=false; showMic(false); speechSynthesis.cancel();
+  userHasSpoken=false; showMic(false); stopVoice();
   try { recog && recog.stop(); } catch {}
   const intents = call.toolsUsed.includes("cancel_order") ? "CANCEL_ORDER"
     : call.handedOff ? "HUMAN_HANDOFF" : call.toolsUsed.length ? "ORDER_STATUS" : "GENERAL_QUERY";
