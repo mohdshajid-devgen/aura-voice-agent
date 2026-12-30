@@ -66,7 +66,7 @@ function systemPrompt(s, messages=[]) {
   }[s.language] || "";
   const len = s.replyLength === "Detailed"
     ? "Give a little detail, 3-4 short sentences."
-    : "Keep replies short: 1-2 short sentences. This is a voice call.";
+    : "Keep replies very short: ONE sentence, under 30 words. This is a voice call and speed matters.";
   return `You are Aria, the voice support agent for Aura Skincare, an online skincare brand.
 You are warm, clear and brief. You are speaking out loud, so never use lists, markdown or emojis.
 ${tone}
@@ -90,28 +90,30 @@ ${s.customInstructions ? s.customInstructions : "(none)"}
 FINAL TONE CHECK before you answer: your first sentence must clearly sound ${s.tone || "Friendly"} as described at the top, including its required opener style. Answer in the language set above - never slip into another language. If the manager changed the tone mid-call, this reply must already use the new tone - never continue in the previous tone.`;
 }
 
+export const config = { regions: ["bom1"] }; // Mumbai: close to Sarvam + Indian callers
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
   const key = process.env.GROQ_API_KEY;
   if (!key) return res.status(503).json({ error: "Server is missing GROQ_API_KEY. Add it in Vercel environment variables." });
-  const { messages = [], settings = {} } = req.body || {};
-  const callModel = () => fetch("https://api.groq.com/openai/v1/chat/completions", {
+  let { messages = [], settings = {} } = req.body || {};
+  if (messages.length > 14) { const cut = messages.findIndex((m,i)=>i>=messages.length-14 && m.role==="user"); if (cut>0) messages = messages.slice(cut); }
+  const callModel = (model) => fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
       body: JSON.stringify({
         // llama-3.1-8b-instant was retired on Groq free tier (Aug 2026);
         // gpt-oss-20b is Groq's recommended fast replacement.
-        model: process.env.GROQ_MODEL || "openai/gpt-oss-20b",
-        temperature: 0.65, max_tokens: 600, reasoning_effort: "low",
+        model: model || process.env.GROQ_MODEL || "openai/gpt-oss-20b",
+        temperature: 0.65, max_tokens: 280, reasoning_effort: "low",
         messages: [{ role: "system", content: systemPrompt(settings, messages) }, ...messages],
         tools: TOOLS, tool_choice: "auto",
       }),
     });
   try {
     let r = await callModel();
-    if (r.status === 429) { // free-tier per-minute limit: wait once, then retry
-      await new Promise(done => setTimeout(done, 7000));
-      r = await callModel();
+    if (r.status === 429) { // rate limit: fallback model at once, no 7s wait
+      r = await callModel("llama-3.3-70b-versatile");
+      if (!r.ok) { await new Promise(done => setTimeout(done, 2000)); r = await callModel(); }
     }
     let data = await r.json();
     if (!r.ok) return res.status(502).json({ error: "The voice service is busy right now. Please try again in a few seconds." });
@@ -135,7 +137,7 @@ export default async function handler(req, res) {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
         body: JSON.stringify({
           model: process.env.GROQ_MODEL || "openai/gpt-oss-20b",
-          temperature: 0.4, max_tokens: 600, reasoning_effort: "low",
+          temperature: 0.4, max_tokens: 280, reasoning_effort: "low",
           messages: [{ role: "system", content: systemPrompt(settings, messages) }, ...messages,
             { role: "assistant", content: reply }, { role: "user", content: fix }],
         }),
