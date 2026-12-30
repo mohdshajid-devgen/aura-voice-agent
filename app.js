@@ -9,13 +9,26 @@ let settings = store.get("aria_settings", { speed:1, tone:"Friendly", voice:"", 
 let history = store.get("aria_history", []);
 let call = null, recog = null, silenceTimer = null, checkedIn = false;
 let ariaSpeaking = false, speakSeq = 0, lastAriaTexts = [], recogWanted = false;
+let listening = false, userHasSpoken = false; // push-to-talk: mic only on user's tap
 const norm = t => t.toLowerCase().replace(/[^a-z0-9\u0900-\u097F ]/g," ").split(/\s+/).filter(w=>w.length>2);
 function isEcho(text){ const a=new Set(norm(text)); if(a.size<3) return false;
   return lastAriaTexts.some(prev=>{ const b=norm(prev); if(!b.length) return false;
     const hit=b.filter(w=>a.has(w)).length; return hit/Math.min(a.size,b.length) > 0.55; }); }
-function pauseRecog(){ recogWanted=false; try{ recog && recog.abort(); }catch{} }
-function resumeRecog(){ if(!call || ariaSpeaking || !recog) return; recogWanted=true;
-  setTimeout(()=>{ if(call && !ariaSpeaking && recogWanted) try{ recog.start(); }catch{} }, 400); }
+function pauseRecog(){ recogWanted=false; listening=false; try{ recog && recog.abort(); }catch{} }
+// Push-to-talk: recognition starts ONLY from a mic tap, never automatically
+// after Aria finishes speaking (that auto-on surprised the customer and
+// fed her own voice back). One tap = one utterance.
+function startListening(){
+  if(!call || ariaSpeaking) return;
+  if(!recog){ $("error").textContent = "⚠️ Speech recognition needs Chrome. You can type below instead."; return; }
+  clearTimeout(silenceTimer);
+  recogWanted=true; listening=true; setStatus("Listening"); $("orb").className="listening";
+  try{ recog.start(); }catch{}
+}
+function stopListening(){
+  recogWanted=false; listening=false; try{ recog && recog.stop(); }catch{}
+  if(call && !ariaSpeaking){ setStatus("Your turn"); $("orb").className=""; }
+}
 
 // ---------- tools: rules live in code ----------
 function findOrder(id, phone) {
@@ -61,32 +74,41 @@ function speak(text, done) {
   setStatus("Speaking"); $("orb").className = "speaking";
   let finished=false;
   u.onend = u.onerror = () => { if(finished || mySeq !== speakSeq) return; finished=true; ariaSpeaking=false;
-    $("orb").className = call ? "listening" : ""; if (call) setStatus("Listening"); else updateMic();
-    resumeRecog(); done && done(); };
+    // Mic does NOT auto-open here. It is the customer's turn; they tap mic.
+    $("orb").className = ""; if (call) setStatus("Your turn"); else updateMic();
+    done && done(); };
   speechSynthesis.speak(u);
 }
 
 // ---------- call flow ----------
 function setStatus(s) { $("status").textContent = s; updateMic(); }
+// Mic button exists only during a call, entering with an animation.
+function showMic(on) {
+  const wrap = document.querySelector(".mic-wrap"); if (!wrap) return;
+  wrap.classList.toggle("show", on);
+  if (on) { wrap.classList.remove("enter"); void wrap.offsetWidth; wrap.classList.add("enter"); }
+}
 // Mic button shows what a tap will do right now.
 function updateMic() {
   const btn = $("micBtn"), label = $("micLabel"); if (!btn) return;
-  btn.className = ariaSpeaking ? "interrupt" : (call ? "listening" : "");
+  btn.className = ariaSpeaking ? "interrupt" : (listening ? "listening" : "");
   label.textContent = ariaSpeaking ? "Tap mic to interrupt Aria"
-    : call ? "Listening — speak now" : "Tap mic to talk";
+    : listening ? "Listening — speak now (tap again to stop)"
+    : call ? "Your turn — tap mic and speak" : "Tap mic to talk";
 }
-// Tap-to-talk: while Aria speaks, stop her and listen (echo guard stays:
-// recognition only resumes after her voice is off). No call yet: start one.
+// Push-to-talk: mic opens only on tap. While Aria speaks, tap stops her
+// and starts listening (echo guard stays: recognition starts after her
+// voice is off). Tap while listening stops listening.
 function micTap() {
+  if (!call) { startCall(); return; }
   if (ariaSpeaking) {
     speakSeq++; speechSynthesis.cancel(); ariaSpeaking = false;
-    $("orb").className = call ? "listening" : "";
-    if (call) { setStatus("Listening"); resumeRecog(); armSilence(); }
-    else updateMic();
-    return;
+    clearTimeout(silenceTimer);
+    setTimeout(startListening, 250); // let her voice fully stop first
+    updateMic(); return;
   }
-  if (!call) { startCall(); return; }
-  setStatus("Listening"); resumeRecog(); armSilence();
+  if (listening) { stopListening(); armSilence(); return; }
+  startListening();
 }
 function addTurn(who, text, ms) {
   const t = new Date().toLocaleTimeString();
@@ -130,45 +152,58 @@ async function askBrain() {
 function userSaid(text, typed=false) {
   if (!call || !text.trim()) return;
   if (!typed && (ariaSpeaking || isEcho(text))) return; // her own voice, ignore
-  checkedIn = false; $("error").textContent = "";
+  checkedIn = false; userHasSpoken = true; listening = false; recogWanted = false;
+  clearTimeout(silenceTimer); $("error").textContent = "";
   addTurn("Customer", text);
   call.messages.push({ role:"user", content:text });
   speakSeq++; speechSynthesis.cancel(); ariaSpeaking = false; // interruption: stop talking, listen
   askBrain();
 }
+// Silence check-in (PDF: check in once, then politely end) — but only
+// mid-conversation: never right after the greeting, never while the
+// customer is speaking/typing, and with a patient 25s wait, not 12s.
 function armSilence() {
   clearTimeout(silenceTimer);
+  if (!call || !userHasSpoken || listening || ariaSpeaking) return;
   silenceTimer = setTimeout(() => {
-    if (!call) return;
+    if (!call || listening || ariaSpeaking) return;
     if (!checkedIn) { checkedIn = true;
-      addTurn("Aria", "Hello, are you still there?");
-      speak("Hello, are you still there?", armSilence);
+      addTurn("Aria", "Hello, are you still there? Tap the mic whenever you are ready.");
+      speak("Hello, are you still there? Tap the mic whenever you are ready.", armSilence);
     } else { addTurn("Aria", "Thank you for calling Aura Skincare. Goodbye!");
       speak("Thank you for calling Aura Skincare. Goodbye!", endCall); }
-  }, 12000);
+  }, 25000);
 }
 function startCall(opts={}) {
   call = { id:"CALL-" + String(history.length + 1).padStart(4,"0"), started:new Date(),
     messages:[], transcript:[], toolsUsed:[], handedOff:false, orderId:null, verified:false };
   $("transcript").innerHTML = ""; $("handoff").hidden = true; $("error").textContent = "";
   $("startBtn").disabled = true; $("endBtn").disabled = false;
+  checkedIn = false; userHasSpoken = false; listening = false; recogWanted = false;
+  showMic(true); // mic button animates in only once the call starts
   const greet = "Hello, thank you for calling Aura Skincare. I am Aria. How can I help you today?";
-  call.messages.push({ role:"assistant", content:greet }); addTurn("Aria", greet); if(!opts.silent) speak(greet, armSilence);
+  call.messages.push({ role:"assistant", content:greet }); addTurn("Aria", greet);
+  if(!opts.silent) speak(greet); else setStatus("Your turn");
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { $("error").textContent = "⚠️ Speech recognition needs Chrome. You can type below instead."; return; }
-  recog = new SR(); recog.continuous = true; recog.interimResults = false;
+  recog = new SR(); recog.continuous = false; recog.interimResults = false;
   recog.lang = settings.language === "hi" ? "hi-IN" : "en-IN";
   recog.onresult = e => { if (ariaSpeaking) return; const r = e.results[e.results.length-1];
     if (r.isFinal && r[0].confidence > 0.35) userSaid(r[0].transcript); };
-  recog.onerror = e => { if (e.error === "not-allowed")
-    $("error").textContent = "⚠️ Microphone is blocked. Allow it in the browser, or type below."; };
-  recog.onend = () => { if (call && recogWanted && !ariaSpeaking) try { recog.start(); } catch {} };
-  recogWanted = true; if (!ariaSpeaking) try { recog.start(); } catch {}
-  setStatus("Listening"); $("orb").className = "listening"; if (opts.silent) armSilence();
+  recog.onerror = e => { listening = false; recogWanted = false;
+    if (e.error === "not-allowed")
+      $("error").textContent = "⚠️ Microphone is blocked. Allow it in the browser, or type below.";
+    else if (e.error === "no-speech" && call)
+      $("error").textContent = "I did not hear anything. Tap the mic and speak, or type below.";
+    if (call && !ariaSpeaking) setStatus("Your turn"); };
+  // One tap = one utterance: when recognition ends, mic closes. No auto-restart.
+  recog.onend = () => { if (listening) { listening = false; recogWanted = false;
+    if (call && !ariaSpeaking) { setStatus("Your turn"); $("orb").className = ""; armSilence(); } } };
 }
 function endCall() {
   if (!call) return;
-  clearTimeout(silenceTimer); ariaSpeaking=false; recogWanted=false; speechSynthesis.cancel();
+  clearTimeout(silenceTimer); ariaSpeaking=false; recogWanted=false; listening=false;
+  userHasSpoken=false; showMic(false); speechSynthesis.cancel();
   try { recog && recog.stop(); } catch {}
   const intents = call.toolsUsed.includes("cancel_order") ? "CANCEL_ORDER"
     : call.handedOff ? "HUMAN_HANDOFF" : call.toolsUsed.length ? "ORDER_STATUS" : "GENERAL_QUERY";
@@ -200,8 +235,14 @@ function bindSettings() {
     store.set("aria_settings", settings); bindSettings(); };
 }
 function renderOrders() {
+  // Test helper: tap a sample order to fill the type box with a ready
+  // question, so an evaluator can test in one tap without memorising IDs.
   $("orders").innerHTML = orders.map(o =>
-    `<div>${o.order_id} · ${o.customer} · phone …${o.phone_last4} · ${o.item} · <b>${o.status}</b></div>`).join("");
+    `<div class="order-chip" data-q="Where is my order ${o.order_id}? My phone ends with ${o.phone_last4}" title="Tap to fill the question box">${o.order_id} · ${o.customer} · phone …${o.phone_last4} · ${o.item} · <b>${o.status}</b></div>`).join("");
+  document.querySelectorAll(".order-chip").forEach(el => el.onclick = () => {
+    $("typed").value = el.dataset.q; $("typed").focus();
+    document.querySelector(".call").scrollIntoView({ behavior:"smooth", block:"start" });
+  });
 }
 function renderHistory() {
   const resolved = history.filter(h => h.resolution_status === "RESOLVED").length;
