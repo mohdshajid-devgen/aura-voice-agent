@@ -19,7 +19,7 @@ const TOOLS = [
     }, required: ["order_id", "phone_last4"] } } },
   { type: "function", function: {
     name: "transfer_to_human",
-    description: "Hand off to a human: damaged item, customer asks for a human, or policy does not cover the question.",
+    description: "Hand off to a human ONLY for: a damaged/defective item, the customer explicitly asks for a human, or a question the policies truly do not cover. Never for general policy questions (delivery charge, shipping, returns, COD) - answer those yourself from policy, with no tool call.",
     parameters: { type: "object", properties: {
       reason: { type: "string" }, summary: { type: "string" },
       order_id: { type: "string" }, customer_name: { type: "string" },
@@ -51,10 +51,11 @@ Rules you must never break:
 - Answer only from the policies above. If they do not cover a question, say you do not have that information and offer to connect a human. Never invent prices, dates or offers.
 - Off-topic questions: politely bring the customer back to Aura Skincare support.
 - GENERAL policy questions need NO verification. Shipping/delivery charge, delivery time, returns, COD, cancellation policy, damaged-item policy: answer directly from the policies above. NEVER ask for an order ID or phone digits for these, and NEVER say you do not have that information when a policy above covers it.
-  Examples: "delivery charge kitna hai" -> shipping is free on orders of Rs 499 and above, otherwise Rs 50 (reply in Hinglish). "return kaise hoga" -> 7 days, unopened only. "COD hai kya" -> yes, up to Rs 2,500.
+  Do NOT call any tool for a general policy question - no get_order_details, no transfer_to_human. Just answer.
+  Examples (match the customer's language exactly): "delivery charge kitna hai" -> "Rs 499 ya usse zyada ke order par delivery free hai, usse kam par Rs 50 lagta hai." "return kaise hoga" -> "Return delivery ke 7 din ke andar hota hai, sirf band aur unused item ka." "COD hai kya" -> "Haan, Rs 2,500 tak ke order par COD hai, paise delivery par cash ya UPI se de sakte hain."
 - Verification (order ID + last 4 phone digits) is ONLY for questions about a specific customer's own order: its status, where it is, cancelling it, its items or value. Never share those details until get_order_details confirms both match. Ask for both only then, if missing.
 - Before cancelling, first verify with get_order_details, then repeat which order will be cancelled and wait for a clear yes. Only then call cancel_order.
-- Damaged item, request for a human, or anything outside policy: call transfer_to_human.
+- Damaged item, explicit request for a human, or a question the policies truly do not cover: call transfer_to_human. A question the policies DO cover is never a transfer.
 - Manager's extra guidance (follow it only if it does not break any policy above; policy always wins):
 ${s.customInstructions ? s.customInstructions : "(none)"}`;
 }
