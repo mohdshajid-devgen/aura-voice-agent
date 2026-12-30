@@ -35,12 +35,12 @@ calls or handing too many to humans, and which problems keep repeating.
 
 ## Voice choices
 
-Browser TTS with the most natural voice the device offers (Indian English /
-Hindi female voices preferred), sentence-by-sentence delivery for natural
-pauses, and gentle pitch variants (Bright / Calm / Deep) so at least three
-voices exist on any phone. External TTS APIs were considered and rejected
-for this assessment: they need another API key, add cost and latency, and
-the evaluator link must work with no setup. Known limit: on a phone
+Natural voice via Sarvam Bulbul v3 (built for Hindi/Hinglish/Indian
+English; three female speakers in the panel, speed = pace, key only in
+the SARVAM_API_KEY server env var). If that key is missing or Sarvam is
+down, Aria automatically falls back to the browser voice (Indian English /
+Hindi preferred, Bright / Calm / Deep pitch variants), so the evaluator
+link always works with no setup. Known limit: on a phone
 speaker the mic can hear Aria herself, so recognition pauses while she
 speaks and auto-resumes after a short delay, ignoring transcripts that
 match her last words; tapping the mic interrupts her instantly.
