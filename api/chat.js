@@ -31,8 +31,13 @@ const TOOLS = [
 // (the model kept slipping into English after a Hindi opener).
 function detectLang(messages){
   const last=[...messages].reverse().find(m=>m.role==="user")?.content||"";
-  if(/[\u0900-\u097F]/.test(last)) return "hindi";
   const hinglish=/\b(hai|hain|kitna|kitne|kya|mera|meri|mujhe|aap|nahi|batao|bataiye|batana|chahiye|karna|karo|hoga|wala|wali|kab|kaise|kyun|accha|theek|dhanyavaad|shukriya|milega|aayega|lagega)\b/i;
+  const englishWord=/\b(delivery|charge|charges|order|cancel|status|offer|discount|price|free|shipping|return|refund|product|phone|number|payment|track|please|thanks|hello|what|where|when|how|why|my|your|the|is|are|help)\b/i;
+  if(/[\u0900-\u097F]/.test(last)) {
+    // Mixed script from STT ("delivery charges बताओ") is Hinglish, not
+    // pure Hindi: an English word present means Roman Hinglish reply.
+    return englishWord.test(last) ? "hinglish" : "hindi";
+  }
   return hinglish.test(last) ? "hinglish" : "english";
 }
 function systemPrompt(s, messages=[]) {
@@ -91,63 +96,80 @@ FINAL TONE CHECK before you answer: your first sentence must clearly sound ${s.t
 }
 
 export const config = { regions: ["bom1"] }; // Mumbai: close to Sarvam + Indian callers
+
+// Fallback brain (31 Dec, after Groq free limit hit during testing):
+// Groq free tier is only ~10 req/min, 100 req/day per model, so one
+// model + one key runs dry mid-evaluation. Attempts, in order:
+//   1. Fast Groq model on each pool key (429 -> next key at once)
+//   2. Second Groq model (separate daily quota) on each pool key
+//   3. Gemini free tier, if GEMINI_API_KEY is set
+// Pool: GROQ_API_KEYS="key1,key2,key3" (comma-separated) and/or the
+// original single GROQ_API_KEY. Keys stay server-side only.
+function groqKeys() {
+  const pool = (process.env.GROQ_API_KEYS || "").split(",").map(k => k.trim()).filter(Boolean);
+  if (process.env.GROQ_API_KEY && !pool.includes(process.env.GROQ_API_KEY)) pool.unshift(process.env.GROQ_API_KEY);
+  return pool;
+}
+async function callBrain({ settings, messages, extra = [], withTools = true, temperature = 0.65 }) {
+  const body = (model, groq) => JSON.stringify({
+    model, temperature, max_tokens: 280,
+    ...(groq ? { reasoning_effort: "low" } : {}),
+    messages: [{ role: "system", content: systemPrompt(settings, messages) }, ...messages, ...extra],
+    ...(withTools ? { tools: TOOLS, tool_choice: "auto" } : {}),
+  });
+  const attempts = [];
+  const models = [process.env.GROQ_MODEL || "openai/gpt-oss-20b",
+                  process.env.GROQ_FALLBACK_MODEL || "openai/gpt-oss-120b"];
+  for (const model of models)
+    for (const key of groqKeys())
+      attempts.push({ url: "https://api.groq.com/openai/v1/chat/completions", key, model, groq: true });
+  if (process.env.GEMINI_API_KEY)
+    attempts.push({ url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      key: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || "gemini-2.5-flash", groq: false });
+  let lastStatus = 0;
+  for (const a of attempts) {
+    try {
+      const r = await fetch(a.url, { method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${a.key}` },
+        body: body(a.model, a.groq) });
+      lastStatus = r.status;
+      if (r.ok) { const d = await r.json(); const m = d.choices?.[0]?.message; if (m) return m; }
+      // 429/5xx: rotate to next key/model immediately. Other errors
+      // (bad request etc.) would fail everywhere - stop early.
+      if (r.status !== 429 && r.status < 500) break;
+    } catch { lastStatus = 0; }
+  }
+  const e = new Error("all providers busy"); e.status = lastStatus; throw e;
+}
+
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
-  const key = process.env.GROQ_API_KEY;
-  if (!key) return res.status(503).json({ error: "Server is missing GROQ_API_KEY. Add it in Vercel environment variables." });
+  if (!groqKeys().length && !process.env.GEMINI_API_KEY)
+    return res.status(503).json({ error: "Server is missing GROQ_API_KEY. Add it in Vercel environment variables." });
   let { messages = [], settings = {} } = req.body || {};
   if (messages.length > 14) { const cut = messages.findIndex((m,i)=>i>=messages.length-14 && m.role==="user"); if (cut>0) messages = messages.slice(cut); }
-  const callModel = (model) => fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-      body: JSON.stringify({
-        // llama-3.1-8b-instant was retired on Groq free tier (Aug 2026);
-        // gpt-oss-20b is Groq's recommended fast replacement.
-        model: model || process.env.GROQ_MODEL || "openai/gpt-oss-20b",
-        temperature: 0.65, max_tokens: 280, reasoning_effort: "low",
-        messages: [{ role: "system", content: systemPrompt(settings, messages) }, ...messages],
-        tools: TOOLS, tool_choice: "auto",
-      }),
-    });
   try {
-    let r = await callModel();
-    if (r.status === 429) { // rate limit: fallback model at once, no 7s wait
-      r = await callModel("llama-3.3-70b-versatile");
-      if (!r.ok) { await new Promise(done => setTimeout(done, 2000)); r = await callModel(); }
-    }
-    let data = await r.json();
-    if (!r.ok) return res.status(502).json({ error: "The voice service is busy right now. Please try again in a few seconds." });
-    let msg = data.choices?.[0]?.message || {};
-    // Language guard (voice-independent): a Hinglish/Hindi customer must
-    // never get a full-English reply (seen once with Roopa selected -
-    // voice does not reach this API, it was a model slip). If it happens,
-    // ask once more with an explicit correction. Tool calls pass through.
+    let msg = await callBrain({ settings, messages });
+    // Language guard: Hinglish/Hindi customer must never get a
+    // full-English reply. Rewrite once via the same fallback brain.
     const want = settings.language === "auto" || !settings.language ? detectLang(messages) : settings.language;
     const reply = msg.content || "";
     const hinglishMarkers = /\b(hai|hain|aap|mujhe|mera|meri|nahi|chahiye|zaroor|bilkul|par|se|ka|ki|ke|mein|aur|lagta|hoga|dhanyavaad|shukriya|batati|samajh)\b/i;
     const wrongLang = !msg.tool_calls?.length && reply &&
       ((want === "hinglish" && !hinglishMarkers.test(reply)) ||
-       (want === "hindi" || want === "hi") && !/[\u0900-\u097F]/.test(reply));
+       ((want === "hindi" || want === "hi") && !/[\u0900-\u097F]/.test(reply)));
     if (wrongLang) {
       const fix = want === "hinglish"
         ? "Your last reply was in English, but the customer is speaking Hinglish. Rewrite the same answer fully in Hinglish (Hindi in Roman letters), keeping the same tone and facts. No full English sentences."
         : "Your last reply was not in Hindi. Rewrite the same answer fully in Hindi (Devanagari), keeping the same tone and facts.";
-      const r2 = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-        body: JSON.stringify({
-          model: process.env.GROQ_MODEL || "openai/gpt-oss-20b",
-          temperature: 0.4, max_tokens: 280, reasoning_effort: "low",
-          messages: [{ role: "system", content: systemPrompt(settings, messages) }, ...messages,
-            { role: "assistant", content: reply }, { role: "user", content: fix }],
-        }),
-      });
-      const d2 = await r2.json().catch(() => ({}));
-      const m2 = d2.choices?.[0]?.message;
-      if (r2.ok && m2?.content) msg = m2;
+      try {
+        const m2 = await callBrain({ settings, messages, withTools: false, temperature: 0.4,
+          extra: [{ role: "assistant", content: reply }, { role: "user", content: fix }] });
+        if (m2?.content) msg = m2;
+      } catch { /* keep first reply */ }
     }
     return res.status(200).json({ content: msg.content || "", tool_calls: msg.tool_calls || [] });
   } catch (e) {
-    return res.status(502).json({ error: "Could not reach the model provider. Please try again." });
+    return res.status(502).json({ error: "The voice service is busy right now. Please try again in a few seconds." });
   }
 }
