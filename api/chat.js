@@ -110,7 +110,7 @@ function groqKeys() {
   if (process.env.GROQ_API_KEY && !pool.includes(process.env.GROQ_API_KEY)) pool.unshift(process.env.GROQ_API_KEY);
   return pool;
 }
-async function callBrain({ settings, messages, extra = [], withTools = true, temperature = 0.65 }) {
+async function callBrain({ settings, messages, extra = [], withTools = true, temperature = 0.65, provider = "" }) {
   const body = (model, groq) => JSON.stringify({
     model, temperature, max_tokens: 280,
     ...(groq ? { reasoning_effort: "low" } : {}),
@@ -122,10 +122,14 @@ async function callBrain({ settings, messages, extra = [], withTools = true, tem
                   process.env.GROQ_FALLBACK_MODEL || "openai/gpt-oss-120b"];
   for (const model of models)
     for (const key of groqKeys())
-      attempts.push({ url: "https://api.groq.com/openai/v1/chat/completions", key, model, groq: true });
+      attempts.push({ url: "https://api.groq.com/openai/v1/chat/completions", key, model, groq: true, provider: "groq" });
   if (process.env.GEMINI_API_KEY)
     attempts.push({ url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-      key: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || "gemini-2.5-flash", groq: false });
+      key: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite", groq: false, provider: "gemini" });
+  // Testing / manager choice: provider:"gemini" tries Gemini first,
+  // Groq stays as fallback (and vice versa is the default order).
+  const want = provider || process.env.BRAIN_PROVIDER || "";
+  if (want) attempts.sort((a, b) => (b.provider === want) - (a.provider === want));
   let lastStatus = 0;
   for (const a of attempts) {
     try {
@@ -133,7 +137,7 @@ async function callBrain({ settings, messages, extra = [], withTools = true, tem
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${a.key}` },
         body: body(a.model, a.groq) });
       lastStatus = r.status;
-      if (r.ok) { const d = await r.json(); const m = d.choices?.[0]?.message; if (m) return m; }
+      if (r.ok) { const d = await r.json(); const m = d.choices?.[0]?.message; if (m) return { ...m, _provider: a.provider, _model: a.model }; }
       // 429/5xx: rotate to next key/model immediately. Other errors
       // (bad request etc.) would fail everywhere - stop early.
       if (r.status !== 429 && r.status < 500) break;
@@ -146,10 +150,10 @@ export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
   if (!groqKeys().length && !process.env.GEMINI_API_KEY)
     return res.status(503).json({ error: "Server is missing GROQ_API_KEY. Add it in Vercel environment variables." });
-  let { messages = [], settings = {} } = req.body || {};
+  let { messages = [], settings = {}, provider = "" } = req.body || {};
   if (messages.length > 14) { const cut = messages.findIndex((m,i)=>i>=messages.length-14 && m.role==="user"); if (cut>0) messages = messages.slice(cut); }
   try {
-    let msg = await callBrain({ settings, messages });
+    let msg = await callBrain({ settings, messages, provider });
     // Language guard: Hinglish/Hindi customer must never get a
     // full-English reply. Rewrite once via the same fallback brain.
     const want = settings.language === "auto" || !settings.language ? detectLang(messages) : settings.language;
@@ -163,12 +167,13 @@ export default async function handler(req, res) {
         ? "Your last reply was in English, but the customer is speaking Hinglish. Rewrite the same answer fully in Hinglish (Hindi in Roman letters), keeping the same tone and facts. No full English sentences."
         : "Your last reply was not in Hindi. Rewrite the same answer fully in Hindi (Devanagari), keeping the same tone and facts.";
       try {
-        const m2 = await callBrain({ settings, messages, withTools: false, temperature: 0.4,
+        const m2 = await callBrain({ settings, messages, provider, withTools: false, temperature: 0.4,
           extra: [{ role: "assistant", content: reply }, { role: "user", content: fix }] });
         if (m2?.content) msg = m2;
       } catch { /* keep first reply */ }
     }
-    return res.status(200).json({ content: msg.content || "", tool_calls: msg.tool_calls || [] });
+    return res.status(200).json({ content: msg.content || "", tool_calls: msg.tool_calls || [],
+      provider: msg._provider || "", model: msg._model || "" });
   } catch (e) {
     return res.status(502).json({ error: "The voice service is busy right now. Please try again in a few seconds." });
   }
