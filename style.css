@@ -32,3 +32,11 @@ pre{white-space:pre-wrap;background:#0b1118;padding:14px;border-radius:12px;over
 #micBtn.interrupt{background:#d97706;box-shadow:0 6px 18px rgba(217,119,6,.5)}
 @keyframes micpulse{0%{box-shadow:0 0 0 0 rgba(5,150,105,.55)}70%{box-shadow:0 0 0 16px rgba(5,150,105,0)}100%{box-shadow:0 0 0 0 rgba(5,150,105,0)}}
 #micLabel{color:#b9c8d6;font-size:14px}
+/* Custom speed slider: native range stops the thumb half its width short
+   of the end, leaving a white gap at max. Paint the fill ourselves from
+   --fill (set in app.js) so 1.3x is a fully blue line. */
+#speed{-webkit-appearance:none;appearance:none;height:8px;padding:0;border:0;border-radius:999px;cursor:pointer;outline:none;
+background:linear-gradient(to right,#2563eb 0 var(--fill,50%),#dbe4ee var(--fill,50%) 100%)}
+#speed::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:26px;height:26px;border-radius:50%;background:#2563eb;border:0;box-shadow:0 2px 8px rgba(37,99,235,.5);cursor:pointer}
+#speed::-moz-range-thumb{width:26px;height:26px;border-radius:50%;background:#2563eb;border:0;box-shadow:0 2px 8px rgba(37,99,235,.5);cursor:pointer}
+#speed::-moz-range-track{height:8px;border-radius:999px;background:transparent}
