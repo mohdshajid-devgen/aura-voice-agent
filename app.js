@@ -9,7 +9,7 @@ let settings = store.get("aria_settings", { speed:1, tone:"Friendly", voice:"", 
 let history = store.get("aria_history", []);
 let call = null, silenceTimer = null, checkedIn = false;
 let ariaSpeaking = false, speakSeq = 0, lastAriaTexts = [];
-let currentAudio = null;
+let currentAudio = null, activeTtsReader = null, playbackStop = null;
 let listening = false, userHasSpoken = false, thinking = false, lastSpeechAt = 0;
 let bargeCaptureUntil = 0, speechCapture = null, loudTurnSince = 0, listenGraceUntil = 0;
 // Every interruption must end in either a captured question or Aria
@@ -115,6 +115,7 @@ function wavBase64(fromMs, toMs){
 }
 async function finishCapture(){
   const cap = capture || speechCapture; capture = null; speechCapture = null;
+  const myCall = call;
   if (!cap || !call) return;
   const audio = wavBase64(cap.from, Date.now());
   listening = false;
@@ -132,7 +133,7 @@ async function finishCapture(){
     }
   } catch {}
   thinking = false;
-  if (!call) return;
+  if (call !== myCall) return; // hung up (or new call) while transcribing
   // Strip Aria's own tail if STT picked it up, keep the customer's part.
   if (text && isEcho(text)) text = "";
   if (text && norm(text).join("").length >= 3 && userSaid(text)) return;
@@ -286,7 +287,19 @@ function speakable(text) {
     .replace(/\bRs\.?\s?([\d,]+)/g, "$1 rupees").replace(/%/g, " percent")
     .replace(/ORD-(\d+)/gi, (m, d) => "order " + d.split("").join(" "));
 }
-function stopVoice(){ speechSynthesis.cancel(); if(currentAudio){ try{currentAudio.pause(); currentAudio.src="";}catch{} currentAudio=null; } }
+// Stop ALL speech, including speech that has not started yet: cancel
+// the in-flight TTS stream reader (queued chunks must never resume),
+// resolve the playback wait, and detach the audio element. Callers
+// bump speakSeq first so a TTS fetch still in flight, or a browser-
+// voice fallback, sees a stale sequence and stays silent. Without
+// this, End Call paused the element but playStream kept buffering
+// and called audio.play() again - ghost speech after hangup.
+function stopVoice(){
+  try{ speechSynthesis.cancel(); }catch{}
+  if(activeTtsReader){ try{ activeTtsReader.cancel().catch(()=>{}); }catch{} activeTtsReader=null; }
+  if(playbackStop){ const stop=playbackStop; playbackStop=null; stop(); }
+  if(currentAudio){ try{ currentAudio.pause(); currentAudio.removeAttribute("src"); currentAudio.load(); }catch{} currentAudio=null; }
+}
 async function speakSarvam(text, prof, mySeq, finish, onFirstAudio){
   // Streaming TTS (latency fix): one request for the whole reply, audio
   // played via MediaSource as bytes arrive instead of waiting for the
@@ -302,15 +315,21 @@ async function speakSarvam(text, prof, mySeq, finish, onFirstAudio){
   }catch(e){ if(mySeq===speakSeq) speakBrowser(text, prof, mySeq, finish, onFirstAudio); }
 }
 async function playStream(body, mySeq, onFirstAudio){
-  const reader = body.getReader();
+  const reader = body.getReader(); activeTtsReader = reader;
+  // stopVoice() resolves this so a stopped playback never hangs and
+  // never falls through to a later audio.play().
+  const stopped = new Promise(resolve => { playbackStop = resolve; });
+  try {
   const canMSE = window.MediaSource && MediaSource.isTypeSupported("audio/mpeg");
   if (!canMSE) { // collect then play (still no base64 round-trip)
-    const parts=[]; for(;;){ const {done,value}=await reader.read(); if(done)break; parts.push(value); }
+    const parts=[]; for(;;){ const {done,value}=await reader.read(); if(done)break;
+      if(mySeq!==speakSeq) return; parts.push(value); }
     if(mySeq!==speakSeq) return;
     const url = URL.createObjectURL(new Blob(parts,{type:"audio/mpeg"}));
-    await new Promise((resolve,reject)=>{ const a=new Audio(url); currentAudio=a;
-      a.onended=()=>{currentAudio=null;URL.revokeObjectURL(url);resolve();};
-      a.onerror=reject; a.onplaying=()=>onFirstAudio&&onFirstAudio(); a.play().catch(reject); });
+    await Promise.race([stopped, new Promise((resolve,reject)=>{ const a=new Audio(url); currentAudio=a;
+      a.onended=()=>{if(currentAudio===a)currentAudio=null;URL.revokeObjectURL(url);resolve();};
+      a.onerror=reject; a.onplaying=()=>onFirstAudio&&onFirstAudio();
+      if(mySeq===speakSeq) a.play().catch(reject); else resolve(); })]);
     return;
   }
   const ms = new MediaSource(); const audio = new Audio(); currentAudio = audio;
@@ -318,8 +337,10 @@ async function playStream(body, mySeq, onFirstAudio){
   let started=false;
   audio.onplaying = ()=>{ if(!started){started=true; onFirstAudio&&onFirstAudio();} };
   const ended = new Promise((resolve,reject)=>{ audio.onended=resolve; audio.onerror=()=>reject(new Error("audio")); });
-  await new Promise((resolve,reject)=>{ ms.addEventListener("sourceopen",resolve,{once:true});
-    ms.addEventListener("error",reject,{once:true}); });
+  const opened = await Promise.race([stopped.then(()=>false),
+    new Promise((resolve,reject)=>{ ms.addEventListener("sourceopen",()=>resolve(true),{once:true});
+      ms.addEventListener("error",reject,{once:true}); })]);
+  if(!opened || mySeq!==speakSeq) return;
   const sb = ms.addSourceBuffer("audio/mpeg");
   const queue=[]; let pumping=false;
   const pump=()=>{ if(pumping||sb.updating||!queue.length) return; pumping=true;
@@ -328,15 +349,21 @@ async function playStream(body, mySeq, onFirstAudio){
   let first=true;
   for(;;){
     const {done,value}=await reader.read();
-    if(mySeq!==speakSeq){ reader.cancel().catch(()=>{}); return; }
+    if(mySeq!==speakSeq){ reader.cancel().catch(()=>{}); queue.length=0; return; }
     if(done) break;
     queue.push(value); pump();
-    if(first){ first=false; audio.play().catch(()=>{}); }
+    if(first){ first=false; if(mySeq===speakSeq) audio.play().catch(()=>{}); }
   }
+  if(mySeq!==speakSeq){ queue.length=0; return; } // stopped while buffering: never resume
   while(queue.length||sb.updating) await new Promise(r=>setTimeout(r,30));
+  if(mySeq!==speakSeq) return;
   try{ ms.endOfStream(); }catch{}
-  if(audio.paused) audio.play().catch(()=>{});
-  await ended; currentAudio=null;
+  if(audio.paused && mySeq===speakSeq) audio.play().catch(()=>{});
+  await Promise.race([ended, stopped]);
+  if(currentAudio===audio) currentAudio=null;
+  } finally {
+    if(activeTtsReader===reader) activeTtsReader=null;
+  }
 }
 function speak(text, done, onFirstAudio) {
   pauseRecog(); ariaSpeaking = true; speakStartedAt = Date.now(); loudSince = 0; const mySeq = ++speakSeq;
@@ -444,6 +471,7 @@ function localLine(kind){
   return lines[kind][lang] || lines[kind].english;
 }
 async function askBrain() {
+  const myCall = call; if (!myCall) return;
   thinking = true; pauseRecog(); setStatus("Thinking"); const t0 = performance.now();
   for (let round = 0; round < 4; round++) {
     let data;
@@ -454,12 +482,14 @@ async function askBrain() {
       data = await r.json();
       if (!r.ok) throw new Error(data.error || "Provider error");
     } catch (e) {
+      if (call !== myCall) return; // hung up while thinking: no ghost reply
       $("error").textContent = "⚠️ " + e.message;
       addTurn("Aria", localLine("tech"));
       thinking = false;
       speak(localLine("tech"), armSilence);
       return;
     }
+    if (call !== myCall) return; // hung up while thinking: drop the pending reply
     if (data.tool_calls?.length) {
       call.messages.push({ role:"assistant", content:data.content || "", tool_calls:data.tool_calls });
       for (const tc of data.tool_calls) {
@@ -526,6 +556,7 @@ function armSilence() {
   }, wait);
 }
 function startCall(opts={}) {
+  speakSeq++; stopVoice(); ariaSpeaking = false; // kill any idle voice preview first
   call = { id:"CALL-" + String(history.length + 1).padStart(4,"0"), started:new Date(),
     messages:[], transcript:[], toolsUsed:[], handedOff:false, orderId:null, verified:false, verifiedOrder:null, lang:"english" };
   $("transcript").innerHTML = ""; $("handoff").hidden = true; $("error").textContent = "";
@@ -542,6 +573,11 @@ function startCall(opts={}) {
 }
 function endCall() {
   if (!call) return;
+  // Silence everything, including speech not yet started: bump the
+  // sequence first so in-flight TTS fetches, queued stream chunks,
+  // browser-voice fallbacks and pending brain replies all see a
+  // stale generation and drop. Then cancel the stream + element.
+  speakSeq++;
   clearTimeout(silenceTimer); clearTimeout(resumeTimer); clearInterrupt(); ariaSpeaking=false; thinking=false; listening=false;
   userHasSpoken=false; showMic(false); stopVoice(); stopMic();
   const intents = call.toolsUsed.includes("cancel_order") ? "CANCEL_ORDER"
