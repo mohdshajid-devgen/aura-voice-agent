@@ -248,19 +248,21 @@ const tools = {
 };
 
 // ---------- speech out ----------
-// Final two Sarvam voices chosen by Shajid (31 Dec): Roopa (default)
-// and Suhani. No browser voices in
+// Final four Sarvam voices chosen by Shajid after testing the full
+// catalog: Ishita (default), Ritu, Suhani, Roopa. No browser voices in
 // the list. Voice changes ONLY the speaker - reply language always
 // follows the customer (voice is not sent to the chat API).
 const SARVAM_VOICES = [
-  { id:"sarvam-roopa", label:"Roopa (Sarvam) \u2605 default", sarvam:true },
-  { id:"sarvam-suhani", label:"Suhani (Sarvam)", sarvam:true },
+  { id:"sarvam-ishita", label:"Ishita (Sarvam) \u2605 liked, default", sarvam:true },
+  { id:"sarvam-ritu", label:"Ritu (Sarvam) \u2605 liked", sarvam:true },
+  { id:"sarvam-suhani", label:"Suhani (Sarvam) \u2605 liked", sarvam:true },
+  { id:"sarvam-roopa", label:"Roopa (Sarvam)", sarvam:true },
 ];
 function voiceProfiles() { return SARVAM_VOICES; }
 function currentProfile() {
   const ps = voiceProfiles();
   return ps.find(p => p.id === settings.voice)
-    || ps.find(p => p.id === "sarvam-roopa") || ps[0];
+    || ps.find(p => p.id === "sarvam-ishita") || ps[0];
 }
 function fillVoices() {
   const ps = voiceProfiles();
