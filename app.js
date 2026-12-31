@@ -569,14 +569,19 @@ function endCall() {
   const record = { call_id:call.id, customer_intent:intents, order_id:call.orderId,
     customer_verified:call.verified, resolution_status:call.handedOff ? "HANDED_OFF" : "RESOLVED",
     tools_used:[...new Set(call.toolsUsed)], handed_off_to_human:call.handedOff,
-    language:call.lang || settings.language, customer_sentiment:"NEUTRAL",
+    language:call.lang || settings.language,
     voice_settings:{ speed:Number(settings.speed), tone:settings.tone, reply_length:settings.replyLength },
     call_summary:`${call.transcript.length} turns. Tools: ${call.toolsUsed.join(", ") || "none"}. ${call.handedOff ? "Handed to human." : "Handled by Aria."}`,
     call_duration_s:Math.round((Date.now()-call.started)/1000), transcript:call.transcript };
-  history.unshift(record); selectedRecord=0; store.set("aria_history", history);
+  history.unshift(record); selectedRecord=-1; store.set("aria_history", history);
   call = null; setStatus("Ready"); $("orb").className = "";
   $("startBtn").disabled = false; $("endBtn").disabled = true;
-  renderHistory(); $("record").textContent = JSON.stringify(record, null, 2);
+  // No auto-scroll on call end (Shajid, 31 Dec): the page stays where
+  // it is. The summary/record appear only when a call is clicked in
+  // the history list below.
+  renderHistory();
+  $("record").textContent = "Select a call from the history to see its structured record here.";
+  renderCallSummary(null);
 }
 
 // ---------- panel, orders, history, dashboard ----------
@@ -594,7 +599,7 @@ function bindSettings() {
     // <select>, which silently dropped tone/voice changes mid-call.
     const apply = e => { settings[key] = id === "speed" ? Number(e.target.value) : e.target.value;
       $("speedVal").textContent = Number(settings.speed).toFixed(2).replace(/0$/,"") + "x";
-      paintSpeed(); store.set("aria_settings", settings); };
+      paintSpeed(); store.set("aria_settings", settings); showSettingsToast(); };
     $(id).oninput = apply; $(id).onchange = apply;
   }
   fillVoices(); // restore saved voice profile into the dropdown
@@ -640,6 +645,34 @@ function renderOrders() {
     document.querySelector(".call").scrollIntoView({ behavior:"smooth", block:"start" });
   });
 }
+let settingsToastTimer;
+function showSettingsToast() {
+  const toast = $("settingsToast"); if (!toast) return;
+  toast.textContent = "✓ Updated — applies from Aria's next reply.";
+  toast.hidden = false;
+  clearTimeout(settingsToastTimer);
+  settingsToastTimer = setTimeout(() => { toast.hidden = true; }, 2600);
+}
+function renderCallSummary(record) {
+  const box = $("callSummary"); if (!box) return;
+  if (!record) { box.hidden = true; box.innerHTML = ""; return; }
+  const esc = v => String(v ?? "—").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const items = [
+    ["Call", record.call_id],
+    ["Intent", String(record.customer_intent || "—").replaceAll("_", " ")],
+    ["Resolution", String(record.resolution_status || "—").replaceAll("_", " ")],
+    ["Order", record.order_id || "—"],
+    ["Tools used", (record.tools_used || []).join(", ") || "None"],
+    ["Human handoff", record.handed_off_to_human ? "Yes" : "No"],
+    ["Language", record.language || "—"],
+    ["Customer verified", record.customer_verified ? "Yes" : "No"],
+    ["Duration", record.call_duration_s != null ? fmtDur(record.call_duration_s * 1000) : "—"],
+  ];
+  box.innerHTML = `<h4>Call summary</h4><dl>${items.map(([k,v]) =>
+    `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>` +
+    (record.call_summary ? `<p>${esc(record.call_summary)}</p>` : "");
+  box.hidden = false;
+}
 function renderHistory() {
   const resolved = history.filter(h => h.resolution_status === "RESOLVED").length;
   const handoffs = history.filter(h => h.handed_off_to_human).length;
@@ -659,6 +692,7 @@ function renderHistory() {
   document.querySelectorAll(".hist").forEach(el => el.onclick = () => {
     selectedRecord=Number(el.dataset.i);
     $("record").textContent = JSON.stringify(history[selectedRecord], null, 2);
+    renderCallSummary(history[selectedRecord]);
   });
 }
 $("historySearch").oninput=renderHistory; $("historyFilter").onchange=renderHistory;
@@ -680,3 +714,7 @@ $("orb").onclick = micTap; // bonus shortcut; the mic button is the clear way
 updateMic();
 $("resetData").onclick = () => { orders = structuredClone(SAMPLE_ORDERS); store.set("aria_orders", orders); renderOrders(); };
 bindSettings(); renderOrders(); renderHistory();
+// Summary/record wait for a history click, including on first load.
+selectedRecord = -1;
+$("record").textContent = "Select a call from the history to see its structured record here.";
+renderCallSummary(null);
