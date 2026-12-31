@@ -530,7 +530,7 @@ function userSaid(text, typed=false) {
 function armSilence() {
   clearTimeout(silenceTimer);
   if (!call || ariaSpeaking) return;
-  const wait = userHasSpoken ? Math.max(4000, 25000 - (Date.now() - (lastSpeechAt || Date.now()))) : 25000;
+  const wait = checkedIn ? 25000 : (userHasSpoken ? Math.max(4000, 25000 - (Date.now() - (lastSpeechAt || Date.now()))) : 25000);
   silenceTimer = setTimeout(() => {
     if (!call || ariaSpeaking || thinking) return;
     pauseRecog(); // check-in must not hear itself
@@ -717,6 +717,7 @@ $("sendBtn").onclick = sendTyped;
 $("micBtn").onclick = micTap;
 $("orb").onclick = micTap; // bonus shortcut; the mic button is the clear way
 updateMic();
+$("resetHistory").onclick = () => { history = []; store.set("aria_history", history); selectedRecord = 0; renderHistory(); };
 $("resetData").onclick = () => { orders = structuredClone(SAMPLE_ORDERS); store.set("aria_orders", orders); renderOrders(); };
 bindSettings(); renderOrders(); renderHistory();
 // Summary/record wait for a history click, including on first load.
