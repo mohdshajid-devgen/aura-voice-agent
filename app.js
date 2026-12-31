@@ -409,9 +409,10 @@ function addTurn(who, text, ms, t0) {
   call.transcript.push(rec);
   // Honest timing: "replied in 0.6s" was only the brain (LLM) time;
   // the voice starts later after TTS. Show both, updating live.
-  const el = document.createElement("div"); el.className = "turn";
+  const el = document.createElement("div"); el.className = "turn" + (who === "Customer" ? " customer" : " aria");
   el.innerHTML = `<b>${who}</b> <small>${t}${ms ? ` · reply ready in ${(ms/1000).toFixed(1)}s · voice starting…` : ""}</small><br>`;
   el.append(document.createTextNode(text));
+  const empty=$("transcript").querySelector(".empty"); if(empty) empty.remove();
   $("transcript").append(el); $("transcript").scrollTop = 1e6;
   let shown = false;
   return () => { if (shown || !ms) return; shown = true;
