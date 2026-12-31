@@ -12,6 +12,33 @@ let ariaSpeaking = false, speakSeq = 0, lastAriaTexts = [];
 let currentAudio = null;
 let listening = false, userHasSpoken = false, thinking = false, lastSpeechAt = 0;
 let bargeCaptureUntil = 0, speechCapture = null, loudTurnSince = 0, listenGraceUntil = 0;
+// Every interruption must end in either a captured question or Aria
+// herself asking for a repeat - never silence (Shajid, 31 Dec: first
+// missed interrupt prompted, second stayed silent and he had to repeat
+// unprompted). interruptPending stays set from barge-in until a
+// question is accepted or the repeat prompt is spoken; a watchdog
+// covers the paths where no capture ever starts (tap interrupt + VAD
+// misses the speech, so finishCapture never runs).
+let interruptPending = false, interruptWatchdog = null, listenKind = "turn", lastRms = 0;
+function clearInterrupt(){ interruptPending = false; clearTimeout(interruptWatchdog); interruptWatchdog = null; }
+function promptMissed(){
+  if (!call || !interruptPending || ariaSpeaking || thinking) return;
+  clearInterrupt(); // cleared first: prompt can itself be interrupted and re-prompt
+  const sorry = localLine("missed");
+  call.messages.push({ role:"assistant", content:sorry }); addTurn("Aria", sorry);
+  speak(sorry, armSilence);
+}
+function armInterruptWatchdog(delay = 3500){
+  clearTimeout(interruptWatchdog);
+  interruptWatchdog = setTimeout(() => {
+    if (!call || !interruptPending) return;
+    if (document.activeElement === $("typed") || $("typed").value.trim()) { clearInterrupt(); return; } // typing instead
+    // Still capturing / transcribing / audibly speaking: wait, the
+    // capture path will prompt itself if the transcript is empty.
+    if (capture || speechCapture || thinking || ariaSpeaking || lastRms > 0.015) { armInterruptWatchdog(1500); return; }
+    promptMissed();
+  }, delay);
+}
 // Natural call (PDF): no button press per turn. Recognition is paused
 // while Aria speaks, then auto-resumes after a short echo-settling delay.
 let autoListen = true, resumeTimer = null;
@@ -35,9 +62,10 @@ function scheduleAutoListen(delay=650){
 // mic records the utterance (VAD end-of-speech below) and /api/stt
 // transcribes it server-side with SARVAM_API_KEY (codemix = Hinglish
 // stays Hinglish). Typed input still works if the mic is denied.
-function startListening(){
+function startListening(kind = "turn"){
   if(!call || ariaSpeaking || thinking) return;
   startMic();
+  listenKind = kind; // tap-interrupt turns are "barge": empty transcript must prompt, not silently relisten
   listening=true; speechCapture=null; loudTurnSince=0;
   listenGraceUntil=Date.now()+250; // let Aria's echo tail die down
   setStatus("Listening"); $("orb").className="listening"; updateMic();
@@ -91,22 +119,27 @@ async function finishCapture(){
   const audio = wavBase64(cap.from, Date.now());
   listening = false;
   let text = "";
+  // thinking=true while transcribing: otherwise a repeat spoken during
+  // the STT wait starts no capture and is silently dropped.
+  thinking = true;
   try {
     setStatus("Thinking");
-    const r = await fetch("/api/stt", { method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({ audio }) });
-    const d = await r.json().catch(()=>({}));
-    if (r.ok) text = (d.transcript || "").trim();
+    if (audio) {
+      const r = await fetch("/api/stt", { method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({ audio }) });
+      const d = await r.json().catch(()=>({}));
+      if (r.ok) text = (d.transcript || "").trim();
+    }
   } catch {}
+  thinking = false;
   if (!call) return;
   // Strip Aria's own tail if STT picked it up, keep the customer's part.
   if (text && isEcho(text)) text = "";
-  if (text && norm(text).join("").length >= 3) { userSaid(text); return; }
+  if (text && norm(text).join("").length >= 3 && userSaid(text)) return;
   if (cap.kind !== "barge") { scheduleAutoListen(300); return; } // noise blip: keep listening
-  // Missed it: say so and listen, instead of silently dropping the turn.
-  const sorry = localLine("missed");
-  call.messages.push({ role:"assistant", content:sorry }); addTurn("Aria", sorry);
-  speak(sorry, armSilence);
+  // Missed interruption (empty/short/echo transcript, or userSaid
+  // dropped it): Aria herself asks for a repeat, every time.
+  promptMissed();
 }
 async function startMic(){
   if (micStream || !navigator.mediaDevices?.getUserMedia) return;
@@ -135,7 +168,7 @@ async function startMic(){
       if (!micStream) return;
       analyser.getFloatTimeDomainData(buf);
       let sum = 0; for (const v of buf) sum += v * v;
-      const rms = Math.sqrt(sum / buf.length);
+      const rms = Math.sqrt(sum / buf.length); lastRms = rms;
       if (capture || speechCapture) { // recording an utterance: till pause
         const cap = capture || speechCapture;
         if (rms > 0.018) cap.lastLoud = Date.now();
@@ -145,7 +178,7 @@ async function startMic(){
         if (rms > 0.015) {
           if (!loudTurnSince) loudTurnSince = Date.now();
           else if (Date.now() - loudTurnSince >= 120) {
-            speechCapture = { from: loudTurnSince - 300, lastLoud: Date.now(), kind: "turn" };
+            speechCapture = { from: loudTurnSince - 300, lastLoud: Date.now(), kind: listenKind };
             loudTurnSince = 0; setStatus("Listening");
           }
         } else loudTurnSince = 0;
@@ -175,6 +208,7 @@ function bargeIn(fromMs){
   if (!call || !ariaSpeaking) return;
   speakSeq++; stopVoice(); ariaSpeaking = false;
   clearTimeout(silenceTimer);
+  interruptPending = true; armInterruptWatchdog();
   bargeCaptureUntil = Date.now() + 10000;
   setStatus("Listening"); $("orb").className = "listening"; updateMic();
   if (fromMs && micStream) {
@@ -184,7 +218,7 @@ function bargeIn(fromMs){
     capture = { from: fromMs, lastLoud: Date.now(), kind: "barge" };
     return;
   }
-  startListening(); // tap interrupt: VAD + Sarvam STT from here
+  startListening("barge"); // tap interrupt: VAD + Sarvam STT, empty transcript prompts for a repeat
 }
 
 // ---------- tools: rules live in code ----------
@@ -359,7 +393,7 @@ function micTap() {
   if (!call) { startCall(); return; }
   autoListen = true; // a tap also re-enables natural auto-listen
   if (ariaSpeaking) { bargeIn(); return; } // same capture path as voice barge-in
-  if (listening) { autoListen = false; stopListening(); armSilence(); return; } // tap while listening = mute auto-listen
+  if (listening) { autoListen = false; clearInterrupt(); stopListening(); armSilence(); return; } // tap while listening = mute auto-listen
   startListening();
 }
 function addTurn(who, text, ms, t0) {
@@ -445,12 +479,14 @@ async function askBrain() {
   }
 }
 function userSaid(text, typed=false) {
-  if (!call || !text.trim()) return;
+  if (!call || !text.trim()) return false;
   // Echo guard, but never during a barge-in capture window: those are
   // the customer's interrupting words, even if some match Aria's.
-  if (!typed && (ariaSpeaking || (isEcho(text) && Date.now() > bargeCaptureUntil))) { scheduleAutoListen(400); return; }
-  if (!typed && norm(text).join("").length < 3) { scheduleAutoListen(400); return; } // background blip
-  bargeCaptureUntil = 0;
+  // Returns false when dropped so a barge-in capture can prompt for a
+  // repeat instead of going silent.
+  if (!typed && (ariaSpeaking || (isEcho(text) && Date.now() > bargeCaptureUntil))) { scheduleAutoListen(400); return false; }
+  if (!typed && norm(text).join("").length < 3) { scheduleAutoListen(400); return false; } // background blip
+  bargeCaptureUntil = 0; clearInterrupt(); // question captured: no repeat prompt
   const detected = detectCallLang(text); if (detected) call.lang = detected;
   checkedIn = false; userHasSpoken = true; lastSpeechAt = Date.now();
   listening = false; pauseRecog();
@@ -459,6 +495,7 @@ function userSaid(text, typed=false) {
   call.messages.push({ role:"user", content:text });
   speakSeq++; stopVoice(); ariaSpeaking = false; // interruption: stop talking
   askBrain();
+  return true;
 }
 // Silence check-in (PDF: check in once, then politely end) — but only
 // mid-conversation: never right after the greeting, never while the
@@ -494,7 +531,7 @@ function startCall(opts={}) {
 }
 function endCall() {
   if (!call) return;
-  clearTimeout(silenceTimer); clearTimeout(resumeTimer); ariaSpeaking=false; thinking=false; listening=false;
+  clearTimeout(silenceTimer); clearTimeout(resumeTimer); clearInterrupt(); ariaSpeaking=false; thinking=false; listening=false;
   userHasSpoken=false; showMic(false); stopVoice(); stopMic();
   const intents = call.toolsUsed.includes("cancel_order") ? "CANCEL_ORDER"
     : call.handedOff ? "HUMAN_HANDOFF" : call.toolsUsed.length ? "ORDER_STATUS" : "GENERAL_QUERY";
