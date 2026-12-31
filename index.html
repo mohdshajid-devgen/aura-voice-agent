@@ -62,6 +62,7 @@
       <p class="note">Brand policy always wins over custom instructions.</p>
     </div>
     <button id="resetSettings" class="ghost">Reset to default</button>
+    <p id="settingsToast" class="settings-toast" hidden></p>
 
     <div class="section-head"><h3>Test helper</h3><p class="note">Tap a sample order to fill the question box.</p></div>
     <div id="orders"></div>
@@ -72,14 +73,23 @@
     <p class="eyebrow">Manager</p>
     <h2>Dashboard</h2>
     <div id="dashboard" class="stats"></div>
+    <p class="note">Resolution rate = resolved calls ÷ total calls. Human handoffs are not counted as resolved.</p>
     <div class="section-head"><h3>Call history</h3></div>
     <div class="history-tools"><input id="historySearch" placeholder="Search call, order, intent…"><select id="historyFilter"><option value="all">All calls</option><option value="RESOLVED">Resolved</option><option value="HANDED_OFF">Human handoffs</option></select></div>
     <div id="history"></div>
     <div class="section-head"><h3>Selected call record</h3></div>
     <button id="exportTranscript" class="ghost">Export transcript (.txt)</button>
-    <pre id="record">End a call to see its structured record here.</pre>
+    <div id="callSummary" class="call-summary" hidden></div>
+    <pre id="record">Select a call from the history to see its structured record here.</pre>
   </section>
 </main>
-<footer>Aria is a demo voice agent for the fictional Aura Skincare. Orders shown are sample data.</footer>
+<footer>
+  <p>Aria is a demo voice agent for the fictional Aura Skincare. Orders shown are sample data.</p>
+  <nav class="footer-links" aria-label="Project links">
+    <a href="https://github.com/mohdshajid-devgen/aura-voice-agent" target="_blank" rel="noreferrer">GitHub repo</a>
+    <a href="https://github.com/mohdshajid-devgen/aura-voice-agent#readme" target="_blank" rel="noreferrer">README</a>
+    <a href="https://github.com/mohdshajid-devgen/aura-voice-agent/blob/main/DECISIONS.md" target="_blank" rel="noreferrer">DECISIONS.md</a>
+  </nav>
+</footer>
 <script type="module" src="app.js"></script>
 </body></html>
