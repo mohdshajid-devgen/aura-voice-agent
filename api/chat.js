@@ -111,10 +111,13 @@ function groqKeys() {
   return pool;
 }
 async function callBrain({ settings, messages, extra = [], withTools = true, temperature = 0.65, provider = "" }) {
+  // Gemini tool calls carry extra_content.thought_signature, which
+  // Gemini needs back but Groq may reject - strip it for Groq only.
+  const clean = (msgs, groq) => !groq ? msgs : msgs.map(m => m.tool_calls
+    ? { ...m, tool_calls: m.tool_calls.map(({ extra_content, ...tc }) => tc) } : m);
   const body = (model, groq) => JSON.stringify({
-    model, temperature, max_tokens: 280,
-    ...(groq ? { reasoning_effort: "low" } : {}),
-    messages: [{ role: "system", content: systemPrompt(settings, messages) }, ...messages, ...extra],
+    model, temperature, max_tokens: 280, reasoning_effort: "low",
+    messages: [{ role: "system", content: systemPrompt(settings, messages) }, ...clean(messages, groq), ...extra],
     ...(withTools ? { tools: TOOLS, tool_choice: "auto" } : {}),
   });
   const attempts = [];
