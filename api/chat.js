@@ -19,7 +19,7 @@ const TOOLS = [
     }, required: ["order_id", "phone_last4"] } } },
   { type: "function", function: {
     name: "transfer_to_human",
-    description: "Hand off to a human ONLY for: a damaged/defective item, the customer explicitly asks for a human, or a question the policies truly do not cover. Never for general policy questions (delivery charge, shipping, returns, COD) - answer those yourself from policy, with no tool call.",
+    description: "Hand off to a human ONLY for: a damaged/defective item, the customer explicitly asks for a human, or a question the policies truly do not cover. Never for general policy questions (delivery charge, shipping, returns, COD) and never for a follow-up about an order already verified in this call (what they ordered, its item/value/status/payment) - answer those yourself, with no tool call.",
     parameters: { type: "object", properties: {
       reason: { type: "string" }, summary: { type: "string" },
       order_id: { type: "string" }, customer_name: { type: "string" },
@@ -31,7 +31,7 @@ const TOOLS = [
 // (the model kept slipping into English after a Hindi opener).
 function detectLang(messages){
   const last=[...messages].reverse().find(m=>m.role==="user")?.content||"";
-  const hinglish=/\b(hai|hain|kitna|kitne|kya|mera|meri|mujhe|aap|nahi|batao|bataiye|batana|chahiye|karna|karo|hoga|wala|wali|kab|kaise|kyun|accha|theek|dhanyavaad|shukriya|milega|aayega|lagega)\b/i;
+  const hinglish=/\b(hai|hain|kitna|kitne|kya|mera|meri|mujhe|aap|nahi|batao|bataiye|batana|chahiye|karna|karo|hoga|wala|wali|kab|kaise|kyun|accha|theek|dhanyavaad|shukriya|milega|aayega|lagega|mainne|maine|kiya|kiyaa|kiye|raha|rahi|gaya|aaya|aayegi|dikhao|bata|tha|thi)\b/i;
   const englishWord=/\b(delivery|charge|charges|order|cancel|status|offer|discount|price|free|shipping|return|refund|product|phone|number|payment|track|please|thanks|hello|what|where|when|how|why|my|your|the|is|are|help)\b/i;
   if(/[\u0900-\u097F]/.test(last)) {
     // Mixed script from STT ("delivery charges बताओ") is Hinglish, not
@@ -40,7 +40,28 @@ function detectLang(messages){
   }
   return hinglish.test(last) ? "hinglish" : "english";
 }
-function systemPrompt(s, messages=[]) {
+// Verified-order memory (31 Dec): after ORD-101 was verified, the
+// follow-up "mainne kya order kiyaa hai" carries no order ID/phone,
+// so the model treated it as unknown and handed off to a human. The
+// browser now remembers the order it verified in code and sends it
+// with every turn (survives history trimming); as a backup we also
+// recover it from an earlier successful tool result in the messages.
+function cleanVerifiedOrder(o) {
+  if (!o || typeof o !== "object" || !/^ORD-\d+$/i.test(String(o.order_id || ""))) return null;
+  const pick = k => String(o[k] ?? "").slice(0, 160);
+  return { order_id: pick("order_id").toUpperCase(), customer: pick("customer"),
+    item: pick("item"), value: Number(o.value) || pick("value"),
+    payment: pick("payment"), status: pick("status"), notes: pick("notes") };
+}
+function verifiedFromMessages(messages) {
+  for (const m of [...messages].reverse()) {
+    if (m.role !== "tool") continue;
+    try { const r = JSON.parse(m.content || "{}");
+      if (r.ok && r.item) return cleanVerifiedOrder(r); } catch {}
+  }
+  return null;
+}
+function systemPrompt(s, messages=[], verifiedOrder=null) {
   // Tone must be unmistakable in the wording, not a mild hint: each tone
   // has its own openings, sentence style and banned habits, so switching
   // tone mid-call changes the very next reply in a way anyone can hear.
@@ -87,6 +108,8 @@ Rules you must never break:
   Do NOT call any tool for a general policy question - no get_order_details, no transfer_to_human. Just answer.
   Facts from examples (match the customer's language exactly, but NEVER copy this wording - always reword fully in the current TONE above, opening included): delivery charge = free at Rs 499 or above, otherwise Rs 50. Returns = within 7 days, sealed and unused only; opened/used items are not returnable (an opened-item return question is a policy answer, NOT a damaged item and NOT a transfer). COD = available up to Rs 2,500, cash or UPI on delivery.
 - Verification (order ID + last 4 phone digits) is ONLY for questions about a specific customer's own order: its status, where it is, cancelling it, its items or value. Never share those details until get_order_details confirms both match. If either is missing, ASK for it in words - do not call get_order_details with missing or guessed values.
+${verifiedOrder ? `- VERIFIED ORDER IN THIS CALL: the customer already proved this is their order, so NEVER ask for the order ID or phone digits again for it, and NEVER transfer to a human for a follow-up about it. Answer follow-ups directly from these facts, with no tool call: order ${verifiedOrder.order_id}, customer ${verifiedOrder.customer}, item ${verifiedOrder.item}, value Rs ${verifiedOrder.value}, payment ${verifiedOrder.payment}, status ${verifiedOrder.status}. Notes: ${verifiedOrder.notes}
+  This covers "mainne kya order kiya hai", what item, how much, payment type, status, where it is, when it will arrive. Only if the customer names a DIFFERENT order ID do you verify that new order first. Damaged item or an explicit request for a human still goes to transfer_to_human.` : ""}
 - Before cancelling, first verify with get_order_details, then repeat which order will be cancelled and wait for a clear yes. Only then call cancel_order.
 - Damaged item, explicit request for a human, or a question the policies truly do not cover: call transfer_to_human. A question the policies DO cover is never a transfer.
 - Manager's extra guidance (follow it only if it does not break any policy above; policy always wins):
@@ -110,14 +133,14 @@ function groqKeys() {
   if (process.env.GROQ_API_KEY) pool.unshift(process.env.GROQ_API_KEY);
   return [...new Set(pool)]; // distinct keys only; count is safe to report, values never leave the server
 }
-async function callBrain({ settings, messages, extra = [], withTools = true, temperature = 0.65, provider = "" }) {
+async function callBrain({ settings, messages, extra = [], withTools = true, temperature = 0.65, provider = "", verifiedOrder = null }) {
   // Gemini tool calls carry extra_content.thought_signature, which
   // Gemini needs back but Groq may reject - strip it for Groq only.
   const clean = (msgs, groq) => !groq ? msgs : msgs.map(m => m.tool_calls
     ? { ...m, tool_calls: m.tool_calls.map(({ extra_content, ...tc }) => tc) } : m);
   const body = (model, groq) => JSON.stringify({
     model, temperature, max_tokens: 280, reasoning_effort: "low",
-    messages: [{ role: "system", content: systemPrompt(settings, messages) }, ...clean(messages, groq), ...extra],
+    messages: [{ role: "system", content: systemPrompt(settings, messages, verifiedOrder) }, ...clean(messages, groq), ...extra],
     ...(withTools ? { tools: TOOLS, tool_choice: "auto" } : {}),
   });
   const attempts = [];
@@ -153,10 +176,27 @@ export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
   if (!groqKeys().length && !process.env.GEMINI_API_KEY)
     return res.status(503).json({ error: "Server is missing GROQ_API_KEY. Add it in Vercel environment variables." });
-  let { messages = [], settings = {}, provider = "" } = req.body || {};
+  let { messages = [], settings = {}, provider = "", verifiedOrder = null } = req.body || {};
+  verifiedOrder = cleanVerifiedOrder(verifiedOrder) || verifiedFromMessages(messages);
   if (messages.length > 14) { const cut = messages.findIndex((m,i)=>i>=messages.length-14 && m.role==="user"); if (cut>0) messages = messages.slice(cut); }
   try {
-    let msg = await callBrain({ settings, messages, provider });
+    let msg = await callBrain({ settings, messages, provider, verifiedOrder });
+    // Deterministic guard: a follow-up about the verified order must
+    // never become a human handoff, even if the model tries. Damaged
+    // items and explicit human requests still hand off as required.
+    const lastUser = ([...messages].reverse().find(m => m.role === "user")?.content || "").toLowerCase();
+    const namedOrder = (lastUser.match(/ord-\d+/i) || [])[0]?.toUpperCase();
+    const wantsHumanOrDamaged = /\b(human|representative|insaan|manager se|agent se|baat karao|transfer|damaged|defect|broken|toota|tooti|kharab|leak|phata)\b/i.test(lastUser);
+    const isOrderFollowUp = /\b(kya order|what did i order|mera order|meri order|my order|order kiya|order kiyaa|item|product|kitne ka|kitna tha|value|status|kahan hai|kaha hai|where is|kab aayega|kab milega|payment|prepaid|cod|tracking)\b/i.test(lastUser);
+    if (verifiedOrder && isOrderFollowUp && !wantsHumanOrDamaged &&
+        (!namedOrder || namedOrder === verifiedOrder.order_id) &&
+        msg.tool_calls?.some(tc => tc.function?.name === "transfer_to_human")) {
+      try {
+        const m2 = await callBrain({ settings, messages, provider, verifiedOrder, withTools: false, temperature: 0.4,
+          extra: [{ role: "user", content: `Answer my last question directly from the verified order ${verifiedOrder.order_id} already in this call. Do not ask for verification again and do not mention transferring to a human.` }] });
+        if (m2?.content) msg = m2;
+      } catch { /* keep first reply */ }
+    }
     // Language guard: Hinglish/Hindi customer must never get a
     // full-English reply. Rewrite once via the same fallback brain.
     const want = settings.language === "auto" || !settings.language ? detectLang(messages) : settings.language;
@@ -170,7 +210,7 @@ export default async function handler(req, res) {
         ? "Your last reply was in English, but the customer is speaking Hinglish. Rewrite the same answer fully in Hinglish (Hindi in Roman letters), keeping the same tone and facts. No full English sentences."
         : "Your last reply was not in Hindi. Rewrite the same answer fully in Hindi (Devanagari), keeping the same tone and facts.";
       try {
-        const m2 = await callBrain({ settings, messages, provider, withTools: false, temperature: 0.4,
+        const m2 = await callBrain({ settings, messages, provider, verifiedOrder, withTools: false, temperature: 0.4,
           extra: [{ role: "assistant", content: reply }, { role: "user", content: fix }] });
         if (m2?.content) msg = m2;
       } catch { /* keep first reply */ }
