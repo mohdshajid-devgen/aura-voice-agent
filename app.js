@@ -699,6 +699,11 @@ function renderHistory() {
   });
 }
 $("historySearch").oninput=renderHistory; $("historyFilter").onchange=renderHistory;
+$("resetHistory").onclick=()=>{ if(!history.length) return;
+  if(!confirm("Clear all call history? Dashboard numbers will go back to zero.")) return;
+  history=[]; selectedRecord=-1; store.set("aria_history", history);
+  $("record").textContent = "Select a call from the history to see its structured record here.";
+  renderCallSummary(null); renderHistory(); };
 $("exportTranscript").onclick=()=>{
   const h=history[selectedRecord]||history[0]; if(!h){ $("error").textContent="No call record to export yet."; return; }
   const lines=[`Aria call ${h.call_id}`,`Intent: ${h.customer_intent}`,`Status: ${h.resolution_status}`,`Order: ${h.order_id||"-"}`,`Language: ${h.language}`,"",
