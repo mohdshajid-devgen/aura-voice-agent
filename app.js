@@ -561,6 +561,10 @@ function endCall() {
 
 // ---------- panel, orders, history, dashboard ----------
 function bindSettings() {
+  // Paint the slider fill to the thumb; at max the line is fully blue.
+  const paintSpeed = () => { const el = $("speed");
+    const pct = (Number(el.value) - Number(el.min)) / (Number(el.max) - Number(el.min)) * 100;
+    el.style.setProperty("--fill", pct + "%"); };
   const map = { speed:"speed", tone:"tone", voice:"voice", language:"language", replyLength:"replyLength", custom:"customInstructions" };
   for (const [id, key] of Object.entries(map)) {
     if (id !== "voice") $(id).value = settings[key] ?? $(id).value;
@@ -568,10 +572,11 @@ function bindSettings() {
     // <select>, which silently dropped tone/voice changes mid-call.
     const apply = e => { settings[key] = id === "speed" ? Number(e.target.value) : e.target.value;
       $("speedVal").textContent = Number(settings.speed).toFixed(2).replace(/0$/,"") + "x";
-      store.set("aria_settings", settings); };
+      paintSpeed(); store.set("aria_settings", settings); };
     $(id).oninput = apply; $(id).onchange = apply;
   }
   fillVoices(); // restore saved voice profile into the dropdown
+  paintSpeed();
   $("speedVal").textContent = Number(settings.speed).toFixed(2).replace(/0$/,"") + "x";
   const preview = () => speak("Hello, I am Aria from Aura Skincare. How can I help you today?");
   $("previewVoice").onclick = preview;
