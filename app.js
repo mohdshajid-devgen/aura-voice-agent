@@ -496,7 +496,11 @@ async function askBrain() {
     const text = (data.content || "Sorry, could you say that again?").trim();
     call.messages.push({ role:"assistant", content:text });
     const voiceStarted = addTurn("Aria", text, Math.round(performance.now() - t0), t0);
-    thinking = false; speak(text, armSilence, voiceStarted);
+    thinking = false;
+    // After a human handoff Aria's job is done: speak the handoff
+    // line, then end the call and close the mic (Shajid caught
+    // 31 Dec: mic stayed open/Listening after handoff).
+    speak(text, call.handedOff ? endCall : armSilence, voiceStarted);
     return;
   }
 }
