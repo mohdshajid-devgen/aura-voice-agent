@@ -565,7 +565,9 @@ function bindSettings() {
   const paintSpeed = () => { const el = $("speed");
     const pct = (Number(el.value) - Number(el.min)) / (Number(el.max) - Number(el.min)) * 100;
     el.style.setProperty("--fill", pct + "%"); };
-  const map = { speed:"speed", tone:"tone", voice:"voice", language:"language", replyLength:"replyLength", custom:"customInstructions" };
+  // Custom instructions are excluded: they apply only on Save (below),
+  // so unsaved edits never leak into Aria's replies.
+  const map = { speed:"speed", tone:"tone", voice:"voice", language:"language", replyLength:"replyLength" };
   for (const [id, key] of Object.entries(map)) {
     if (id !== "voice") $(id).value = settings[key] ?? $(id).value;
     // Both events: some mobile browsers fire change but not input on
@@ -579,13 +581,25 @@ function bindSettings() {
   paintSpeed();
   $("speedVal").textContent = Number(settings.speed).toFixed(2).replace(/0$/,"") + "x";
   const preview = () => speak("Hello, I am Aria from Aura Skincare. How can I help you today?");
-  // Visible Save for custom instructions: typing already stores them,
-  // but a manager needs a button and a clear "saved" confirmation.
-  $("saveCustom").onclick = () => { settings.customInstructions = $("custom").value;
-    store.set("aria_settings", settings);
-    $("customSaved").textContent = "✓ Saved — Aria will use this from her next reply.";
-    setTimeout(() => { $("customSaved").textContent = ""; }, 4000); };
-  $("custom").addEventListener("input", () => { $("customSaved").textContent = ""; });
+  // Dirty-state Save (Shajid, 31 Dec): once saved, the small ✓ message
+  // stays and the button disappears; unsaved edits keep the button;
+  // tapping or editing the box brings the button back.
+  const customBox = $("custom"), saveBtn = $("saveCustom"), savedMsg = $("customSaved");
+  customBox.value = settings.customInstructions || "";
+  const markClean = () => { saveBtn.hidden = true;
+    savedMsg.textContent = customBox.value ? "✓ Saved — Aria will use this from her next reply." : ""; };
+  const markDirty = () => { saveBtn.hidden = false; savedMsg.textContent = ""; };
+  markClean(); // loaded value is already the saved one
+  customBox.onfocus = markDirty;
+  customBox.onclick = markDirty;
+  customBox.oninput = markDirty;
+  saveBtn.onclick = () => {
+    try {
+      settings.customInstructions = customBox.value;
+      store.set("aria_settings", settings);
+      markClean(); // saved: message shows, button goes away
+    } catch { savedMsg.textContent = "Could not save — please try again."; } // button stays
+  };
   $("previewVoice").onclick = preview;
   $("voice").addEventListener("change", preview); // hear the new voice at once
   $("resetSettings").onclick = () => { settings = { speed:1, tone:"Friendly", voice:settings.voice, language:"auto", replyLength:"Short", customInstructions:"" };
