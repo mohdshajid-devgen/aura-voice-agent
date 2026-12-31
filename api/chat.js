@@ -181,6 +181,27 @@ export default async function handler(req, res) {
   let { messages = [], settings = {}, provider = "", verifiedOrder = null } = req.body || {};
   verifiedOrder = cleanVerifiedOrder(verifiedOrder) || verifiedFromMessages(messages);
   if (messages.length > 14) { const cut = messages.findIndex((m,i)=>i>=messages.length-14 && m.role==="user"); if (cut>0) messages = messages.slice(cut); }
+  // Deterministic guards (Shajid's tests, 1 Jan): acknowledgement-only
+  // turns and order questions without verification details must not
+  // depend on the model - it repeated the previous answer / gave
+  // shipping policy instead of asking for the order ID.
+  const lastText = ([...messages].reverse().find(m => m.role === "user")?.content || "").trim();
+  const lang0 = settings.language === "auto" || !settings.language ? detectLang(messages) : settings.language;
+  const ackOnly = /^(theek hai|thik hai|ठीक है|accha|achha|अच्छा|okay|ok|samajh gaya|samajh gayi|ab samajh gaya|ab mujhe samajh gaya|अब मुझे समझ गया|समझ गया|thanks|thank you|dhanyavaad|धन्यवाद|shukriya|bas itna hi|aur kuch nahi|बस इतना ही)[.!। ]*$/i.test(lastText);
+  if (ackOnly && messages.some(m => m.role === "assistant")) {
+    const closing = lang0 === "hindi" || lang0 === "hi" ? "बहुत बढ़िया! और कुछ मदद चाहिए तो बताइए।"
+      : lang0 === "hinglish" ? "Bahut badhiya! Aur kuch madad chahiye toh bataiye."
+      : "Great! Let me know if you need anything else.";
+    return res.status(200).json({ content: closing, tool_calls: [], provider: "guard", model: "", groqPoolSize: groqKeys().length });
+  }
+  const orderAsk = /\b(order|ऑर्डर)\b/i.test(lastText) && /(janakaree|jankari|jaankari|jananee|status|kahan|kaha|where|kab aayega|kab milega|tracking|mera order|my order)/i.test(lastText);
+  const hasOrderId = /ord-\d+/i.test(lastText) || messages.some(m => /ord-\d+/i.test(m.content || ""));
+  if (orderAsk && !verifiedOrder && !hasOrderId) {
+    const ask = lang0 === "hindi" || lang0 === "hi" ? "ज़रूर! कृपया अपना ऑर्डर आईडी और फोन नंबर के आखिरी चार अंक बताइए।"
+      : lang0 === "hinglish" ? "Zaroor! Kripya apna order ID aur phone number ke last 4 digits bataiye."
+      : "Sure! Please tell me your order ID and the last 4 digits of your phone number.";
+    return res.status(200).json({ content: ask, tool_calls: [], provider: "guard", model: "", groqPoolSize: groqKeys().length });
+  }
   try {
     let msg = await callBrain({ settings, messages, provider, verifiedOrder });
     // Deterministic guard: a follow-up about the verified order must
