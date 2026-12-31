@@ -95,6 +95,17 @@ because one free quota ended. Same night, mixed-script transcripts
 present means the whole transcript is Roman Hinglish (Devanagari words are
 transliterated server-side) and the reply stays Hinglish.
 
+**Verified order forgotten on follow-up.** After ORD-101 was verified
+and answered, "mainne kya order kiyaa hai" was handed to a human: the
+follow-up carries no order ID/phone, so the model treated it as unknown.
+**Fix:** the browser remembers the order it verified in code (only on a
+successful lookup, phone digits not kept) and sends it with every turn,
+so it survives history trimming; the server prompt answers follow-ups
+(item, value, payment, status) from it with no re-verification and no
+tool call, and a deterministic server guard blocks a `transfer_to_human`
+for such a follow-up. Damaged items and explicit human requests still
+hand off, and a different order ID is verified first.
+
 ## Status
 
 Work in progress — see commit history. DECISIONS.md is written in my own
