@@ -39,10 +39,11 @@ calls or handing too many to humans, and which problems keep repeating.
 Natural voice via Sarvam Bulbul v3 (built for Hindi/Hinglish/Indian
 English; I tested the full female catalog and kept four panel voices —
 Ishita (default), Ritu, Suhani and Roopa, each with preview;
-speed = pace, key only in the SARVAM_API_KEY server env var). If that
-key is missing or Sarvam is down, Aria automatically falls back to a
-browser voice, so the evaluator
-link always works with no setup.
+speed = pace, key only in the SARVAM_API_KEY server env var). There is
+deliberately no browser-voice fallback: on phone tests the browser
+voice kept speaking after End Call (ghost speech), so it was removed
+entirely — if Sarvam is down, Aria stays silent and the reply is
+text-only in the transcript.
 
 ## Challenge we faced and how we overcame it (draft)
 
