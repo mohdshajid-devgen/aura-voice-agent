@@ -4,18 +4,32 @@ A browser-based voice agent that handles customer support calls for a mock
 skincare brand, plus a manager control panel that changes how she speaks.
 Built for the Datastraw AI + Tech Intern assessment.
 
+**Live demo:** https://aura-voice-agent-sepia.vercel.app (works in Chrome, no login)
+
 ## How it works (own pipeline, no voice platform)
 
 ```
 Customer speaks -> echo-cancelled mic recording + VAD end-of-speech
-                -> /api/stt -> Sarvam Saaras STT (codemix: Hinglish stays Hinglish)
-                -> /api/chat serverless function -> Groq LLM (fast model, tool calling)
+                -> /api/stt -> Sarvam Saaras v3 STT (codemix: Hinglish stays Hinglish)
+                -> /api/chat serverless function -> Groq openai/gpt-oss-20b (tool calling)
                 -> tools run in code (order lookup / cancel / human handoff)
-                -> /api/tts -> Sarvam Bulbul voice (speed + voice from control panel)
+                -> /api/tts -> Sarvam Bulbul v4-flash voice (speed + voice from control panel)
 ```
 
-- API keys live only in server environment variables (GROQ_API_KEY,
-  SARVAM_API_KEY). They are never in the repo or in browser code.
+- API keys live only in server environment variables (`GROQ_API_KEY` /
+  `GROQ_API_KEYS` pool, `SARVAM_API_KEY`, optional `GEMINI_API_KEY`).
+  They are never in the repo or in browser code.
+- Fallback brain: Groq key pool -> `openai/gpt-oss-120b` (separate quota)
+  -> Gemini 3.5 Flash-Lite (`gemini-3.5-flash-lite`) if a Gemini key is set.
+- Language rule: pure Hindi -> Hindi, pure English -> English, mixed ->
+  Hinglish, in both the transcript script and Aria's reply.
+- Manager panel: speed 0.7-1.3x, Friendly/Formal/Empathetic tone, four
+  voices with preview, language, reply length and custom instructions
+  with an explicit Save button. Changes apply from the next reply,
+  even mid-call; brand policy always wins over custom instructions.
+- Call records keep the timestamped transcript, tools used, honest
+  per-reply timings (reply ready + voice started) and a structured
+  JSON record; history survives refresh.
 - Aria speaks the first sentence as soon as it arrives instead of waiting
   for the full reply, so the customer hears her start quickly.
 - Order rules (verify phone digits, cancel only while Processing) are
@@ -23,8 +37,9 @@ Customer speaks -> echo-cancelled mic recording + VAD end-of-speech
 
 ## Run locally
 
-1. Copy `.env.example` to `.env` and set `GROQ_API_KEY`.
-2. `npx vercel dev` (or deploy to Vercel and set the same env var there).
+1. Copy `.env.example` to `.env` and set `GROQ_API_KEY` and
+   `SARVAM_API_KEY` (optional: `GROQ_API_KEYS` pool, `GEMINI_API_KEY`).
+2. `npx vercel dev` (or deploy to Vercel and set the same env vars there).
 3. Open in Chrome, allow the microphone, click **Start Call**.
 
 ## Make It Your Own — Option A: Manager dashboard
@@ -36,7 +51,7 @@ calls or handing too many to humans, and which problems keep repeating.
 
 ## Voice choices
 
-Natural voice via Sarvam Bulbul v3 (built for Hindi/Hinglish/Indian
+Natural voice via Sarvam Bulbul v4-flash (v3 fallback if a persona is rejected) (built for Hindi/Hinglish/Indian
 English; I tested the full female catalog and kept four panel voices —
 Ishita (default), Ritu, Suhani and Roopa, each with preview;
 speed = pace, key only in the SARVAM_API_KEY server env var). There is
@@ -45,7 +60,7 @@ voice kept speaking after End Call (ghost speech), so it was removed
 entirely — if Sarvam is down, Aria stays silent and the reply is
 text-only in the transcript.
 
-## Challenge we faced and how we overcame it (draft)
+## Challenges we faced and how we overcame them
 
 **Echo loop.** On the first phone test Aria heard her own voice through
 the speaker, treated it as the customer, and kept replying to herself;
@@ -109,5 +124,7 @@ hand off, and a different order ID is verified first.
 
 ## Status
 
-Work in progress — see commit history. DECISIONS.md is written in my own
-words before submission.
+Feature-complete against the assessment brief: voice call with
+interruption, order tools with code-enforced rules, manager control
+panel, call records with structured JSON, test helper and the manager
+dashboard. DECISIONS.md (in my own words) is added before submission.
