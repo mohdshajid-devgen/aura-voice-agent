@@ -31,7 +31,7 @@ const TOOLS = [
 // (the model kept slipping into English after a Hindi opener).
 function detectLang(messages){
   const last=[...messages].reverse().find(m=>m.role==="user")?.content||"";
-  const hinglish=/\b(hai|hain|kitna|kitne|kya|mera|meri|mujhe|aap|nahi|batao|bataiye|batana|chahiye|karna|karo|hoga|wala|wali|kab|kaise|kyun|accha|theek|dhanyavaad|shukriya|milega|aayega|lagega|mainne|maine|kiya|kiyaa|kiye|raha|rahi|gaya|aaya|aayegi|dikhao|bata|tha|thi)\b/i;
+  const hinglish=/\b(hai|hain|kitna|kitne|kya|mera|meri|mujhe|aap|nahi|batao|bataao|bataiye|bataaiye|batana|bataana|janakaree|jankari|jaankari|jananee|janani|jaanna|keemat|charges bata|chahiye|karna|karo|hoga|wala|wali|kab|kaise|kyun|accha|theek|dhanyavaad|shukriya|milega|aayega|lagega|mainne|maine|kiya|kiyaa|kiye|raha|rahi|gaya|aaya|aayegi|dikhao|bata|tha|thi)\b/i;
   const englishWord=/\b(delivery|charge|charges|order|cancel|status|offer|discount|price|free|shipping|return|refund|product|phone|number|payment|track|please|thanks|hello|what|where|when|how|why|my|your|the|is|are|help)\b/i;
   if(/[\u0900-\u097F]/.test(last)) {
     // Mixed script from STT ("delivery charges बताओ") is Hinglish, not
