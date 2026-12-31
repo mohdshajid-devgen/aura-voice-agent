@@ -80,8 +80,11 @@ service busy" — the old fallback model had also been retired on the free
 tier, so the fallback failed too. **Fix:** a fallback brain in
 `api/chat.js` — fast Groq model across a server-side key pool
 (`GROQ_API_KEYS`, comma-separated; 429 rotates to the next key at once),
-then a second Groq model with its own daily quota, then Gemini free tier
-if `GEMINI_API_KEY` is set. Evaluators should never see a dead agent just
+then a second Groq model with its own daily quota, then Gemini
+Flash-Lite free tier if `GEMINI_API_KEY` is set (tested live 31 Dec:
+Hinglish policy answer, order lookup tool call, and Out-for-Delivery
+cancel refusal all correct; ~1.6s reply vs Groq's ~1.1s, so Groq stays
+first and Gemini is the deep backup). Evaluators should never see a dead agent just
 because one free quota ended. Same night, mixed-script transcripts
 ("delivery charges बताओ") broke the language rule; now an English word
 present means the whole transcript is Roman Hinglish (Devanagari words are
