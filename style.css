@@ -155,7 +155,8 @@ pre{white-space:pre-wrap;overflow:auto;background:#2a2019;color:#f3e7d7;
 .call-meta{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:30px}
 .call-meta span{background:#f6efe3;border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13px;font-weight:600;color:var(--muted)}
 #callTimer{color:var(--clay-dark);font-variant-numeric:tabular-nums}
-.history-tools{display:grid;grid-template-columns:1fr 190px;gap:10px;margin:10px 0}
+.history-tools{display:grid;grid-template-columns:1fr 190px auto;gap:10px;margin:10px 0}
+.history-tools button{white-space:nowrap}
 .history-tools input,.history-tools select{margin:0}
 #exportTranscript{margin:0 0 10px}
 @media(max-width:560px){.history-tools{grid-template-columns:1fr}}
