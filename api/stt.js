@@ -47,17 +47,28 @@ function devaToRoman(text) {
   });
 }
 
-async function transcribe(key, bytes, mode) {
+async function transcribeOnce(key, bytes, mode, model) {
   const form = new FormData();
   form.append("file", new Blob([bytes], { type: "audio/wav" }), "utterance.wav");
-  form.append("model", "saaras:v3");
+  form.append("model", model);
   form.append("mode", mode);
   const r = await fetch("https://api.sarvam.ai/speech-to-text", {
     method: "POST", headers: { "api-subscription-key": key }, body: form,
   });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data?.error?.message || ("STT " + r.status));
-  return { transcript: (data.transcript || "").trim(), language_code: data.language_code || null };
+  return { transcript: (data.transcript || "").trim(), language_code: data.language_code || null, model };
+}
+
+// Mic model: Saaras v4 first (31 Dec upgrade); if v4 errors or hears
+// nothing, fall back to v3 for that utterance. Voice stays Bulbul
+// v4-flash in api/tts.js.
+async function transcribe(key, bytes, mode) {
+  try {
+    const out = await transcribeOnce(key, bytes, mode, "saaras:v4");
+    if (out.transcript) return out;
+  } catch { /* fall through to v3 */ }
+  return transcribeOnce(key, bytes, mode, "saaras:v3");
 }
 
 export default async function handler(req, res) {
@@ -86,7 +97,7 @@ export default async function handler(req, res) {
     // English word present -> Roman Hinglish, never mixed script.
     if (script === "roman" && /[\u0900-\u097F]/.test(chosen.transcript))
       chosen = { ...chosen, transcript: devaToRoman(chosen.transcript) };
-    return res.status(200).json({ transcript: chosen.transcript, language_code: chosen.language_code, script });
+    return res.status(200).json({ transcript: chosen.transcript, language_code: chosen.language_code, script, model: chosen.model || null });
   } catch {
     return res.status(502).json({ error: "Could not reach Sarvam STT" });
   }
