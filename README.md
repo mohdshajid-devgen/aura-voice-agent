@@ -73,6 +73,11 @@ pre-roll buffer now feeds the same STT path. The call also remembers the
 customer's language, so check-in/goodbye/sorry lines stay in Hindi/Hinglish
 once the customer speaks it. Interview point: one provider for ears and
 voice (Sarvam) beats two half-working browser APIs on Indian languages.
+A missed interruption must never end in silence: every barge-in (voice
+or tap) stays "pending" until a question is captured, otherwise Aria
+herself says she could not hear and asks for a repeat — in the
+conversation language — then listens again. A watchdog covers the case
+where voice-activity detection never starts a capture at all.
 
 **Free-tier brain ran dry.** During late-night testing Groq's free limit
 (~10 requests/min, ~100/day per model) was hit and Aria replied "voice
