@@ -580,7 +580,12 @@ function bindSettings() {
   fillVoices(); // restore saved voice profile into the dropdown
   paintSpeed();
   $("speedVal").textContent = Number(settings.speed).toFixed(2).replace(/0$/,"") + "x";
-  const preview = () => speak("Hello, I am Aria from Aura Skincare. How can I help you today?");
+  // Preview only when idle: during a call, changing the voice must not
+  // speak the greeting over the conversation (it stopped Aria's reply,
+  // flipped the status to Speaking and the mic to orange). Mid-call the
+  // new voice simply applies silently from Aria's next reply.
+  const preview = () => { if (call) return;
+    speak("Hello, I am Aria from Aura Skincare. How can I help you today?"); };
   // Dirty-state Save (Shajid, 31 Dec): once saved, the small ✓ message
   // stays and the button disappears; unsaved edits keep the button;
   // tapping or editing the box brings the button back.
@@ -601,7 +606,7 @@ function bindSettings() {
     } catch { savedMsg.textContent = "Could not save — please try again."; } // button stays
   };
   $("previewVoice").onclick = preview;
-  $("voice").addEventListener("change", preview); // hear the new voice at once
+  $("voice").addEventListener("change", preview); // hear it at once when idle; silent mid-call
   $("resetSettings").onclick = () => { settings = { speed:1, tone:"Friendly", voice:settings.voice, language:"auto", replyLength:"Short", customInstructions:"" };
     store.set("aria_settings", settings); bindSettings(); };
 }
