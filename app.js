@@ -7,7 +7,7 @@ const store = {
 let orders = store.get("aria_orders", null) || structuredClone(SAMPLE_ORDERS);
 let settings = store.get("aria_settings", { speed:1, tone:"Friendly", voice:"", language:"auto", replyLength:"Short", customInstructions:"" });
 let history = store.get("aria_history", []);
-let call = null, silenceTimer = null, checkedIn = false;
+let call = null, silenceTimer = null, checkedIn = false, callTimerInt = null, selectedRecord = 0;
 let ariaSpeaking = false, speakSeq = 0, lastAriaTexts = [];
 let currentAudio = null, activeTtsReader = null, playbackStop = null;
 let listening = false, userHasSpoken = false, thinking = false, lastSpeechAt = 0;
@@ -536,6 +536,7 @@ function armSilence() {
       speak(localLine("goodbye"), endCall); }
   }, wait);
 }
+function fmtDur(ms){ const t=Math.max(0,Math.floor(ms/1000)); return String(Math.floor(t/60)).padStart(2,"0")+":"+String(t%60).padStart(2,"0"); }
 function startCall(opts={}) {
   speakSeq++; stopVoice(); ariaSpeaking = false; // kill any idle voice preview first
   call = { id:"CALL-" + String(history.length + 1).padStart(4,"0"), started:new Date(),
@@ -545,6 +546,8 @@ function startCall(opts={}) {
   checkedIn = false; userHasSpoken = false; listening = false;
   thinking = false; autoListen = true; lastSpeechAt = Date.now();
   showMic(true); // mic button animates in only once the call starts
+  clearInterval(callTimerInt); $("callTimer").textContent="00:00";
+  callTimerInt=setInterval(()=>{ if(call) $("callTimer").textContent=fmtDur(Date.now()-call.started); },500);
   // No echo monitor yet: it starts inside speak() and is released
   // before listening, so recognition always owns the mic alone.
   const greet = "Hello, thank you for calling Aura Skincare. I am Aria. How can I help you today?";
@@ -558,7 +561,7 @@ function endCall() {
   // sequence first so in-flight TTS fetches, queued stream chunks,
   // pending brain replies all see a
   // stale generation and drop. Then cancel the stream + element.
-  speakSeq++;
+  speakSeq++; clearInterval(callTimerInt); callTimerInt=null;
   clearTimeout(silenceTimer); clearTimeout(resumeTimer); clearInterrupt(); ariaSpeaking=false; thinking=false; listening=false;
   userHasSpoken=false; showMic(false); stopVoice(); stopMic();
   const intents = call.toolsUsed.includes("cancel_order") ? "CANCEL_ORDER"
@@ -569,8 +572,8 @@ function endCall() {
     language:call.lang || settings.language, customer_sentiment:"NEUTRAL",
     voice_settings:{ speed:Number(settings.speed), tone:settings.tone, reply_length:settings.replyLength },
     call_summary:`${call.transcript.length} turns. Tools: ${call.toolsUsed.join(", ") || "none"}. ${call.handedOff ? "Handed to human." : "Handled by Aria."}`,
-    transcript:call.transcript };
-  history.unshift(record); store.set("aria_history", history);
+    call_duration_s:Math.round((Date.now()-call.started)/1000), transcript:call.transcript };
+  history.unshift(record); selectedRecord=0; store.set("aria_history", history);
   call = null; setStatus("Ready"); $("orb").className = "";
   $("startBtn").disabled = false; $("endBtn").disabled = true;
   renderHistory(); $("record").textContent = JSON.stringify(record, null, 2);
@@ -639,20 +642,34 @@ function renderOrders() {
 }
 function renderHistory() {
   const resolved = history.filter(h => h.resolution_status === "RESOLVED").length;
-  const reasons = {}; history.forEach(h => reasons[h.customer_intent] = (reasons[h.customer_intent]||0)+1);
-  const top = Object.entries(reasons).sort((a,b)=>b[1]-a[1])[0];
+  const handoffs = history.filter(h => h.handed_off_to_human).length;
   $("dashboard").innerHTML = [
-    ["Calls handled", history.length],
-    ["Resolved by Aria", history.length ? Math.round(resolved/history.length*100)+"%" : "—"],
-    ["Top reason", top ? top[0].replaceAll("_"," ") : "—"],
-    ["Needs follow-up", history.filter(h=>h.handed_off_to_human).length],
+    ["Total calls", history.length],
+    ["Resolved calls", resolved],
+    ["Human handoffs", handoffs],
+    ["Resolution rate", history.length ? Math.round(resolved/history.length*100)+"%" : "—"],
   ].map(([k,v]) => `<div class="stat"><b>${v}</b>${k}</div>`).join("");
-  $("history").innerHTML = history.length ? history.map((h,i) =>
-    `<div class="hist" data-i="${i}"><b>${h.call_id}</b> · ${h.customer_intent.replaceAll("_"," ")} · ${h.resolution_status} · ${h.order_id||""}</div>`).join("")
-    : "<p class='note'>No calls yet. Start a call above.</p>";
-  document.querySelectorAll(".hist").forEach(el => el.onclick = () =>
-    $("record").textContent = JSON.stringify(history[el.dataset.i], null, 2));
+  const q=($("historySearch")?.value||"").toLowerCase(), f=$("historyFilter")?.value||"all";
+  const rows=history.map((h,i)=>({h,i})).filter(({h})=>
+    (f==="all"||h.resolution_status===f) &&
+    (!q || JSON.stringify(h).toLowerCase().includes(q)));
+  $("history").innerHTML = rows.length ? rows.map(({h,i}) =>
+    `<div class="hist" data-i="${i}"><b>${h.call_id}</b> · ${h.customer_intent.replaceAll("_"," ")} · ${h.resolution_status} · ${h.order_id||""}${h.call_duration_s?` · ${fmtDur(h.call_duration_s*1000)}`:""}</div>`).join("")
+    : "<p class='note'>No calls match. Start a call above or clear the search.</p>";
+  document.querySelectorAll(".hist").forEach(el => el.onclick = () => {
+    selectedRecord=Number(el.dataset.i);
+    $("record").textContent = JSON.stringify(history[selectedRecord], null, 2);
+  });
 }
+$("historySearch").oninput=renderHistory; $("historyFilter").onchange=renderHistory;
+$("exportTranscript").onclick=()=>{
+  const h=history[selectedRecord]||history[0]; if(!h){ $("error").textContent="No call record to export yet."; return; }
+  const lines=[`Aria call ${h.call_id}`,`Intent: ${h.customer_intent}`,`Status: ${h.resolution_status}`,`Order: ${h.order_id||"-"}`,`Language: ${h.language}`,"",
+    ...(h.transcript||[]).map(t=>`[${t.at}] ${t.who}: ${t.text}`)];
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([lines.join("\n")],{type:"text/plain"}));
+  a.download=h.call_id+"-transcript.txt"; a.click(); URL.revokeObjectURL(a.href);
+};
 $("startBtn").onclick = startCall; $("endBtn").onclick = endCall;
 function sendTyped(){ const v=$("typed").value.trim(); if(!v) return; $("typed").value="";
   if(!call) startCall({silent:true}); userSaid(v, true); }
