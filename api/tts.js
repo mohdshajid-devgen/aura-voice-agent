@@ -5,8 +5,9 @@
 // bytes as they are synthesized, so the browser can start playing on
 // the first chunk. Same speakers Shajid chose (Ishita/Ritu/Suhani/
 // Roopa are bulbul:v3 names). Key stays server-side only.
-// If SARVAM_API_KEY is not set, returns 503 and the browser falls
-// back to its built-in voice, so the link always works.
+// If SARVAM_API_KEY is not set, returns 503. There is deliberately
+// no browser-voice fallback (removed 31 Dec after ghost speech after
+// End Call); the reply stays text-only in the transcript.
 // Same four voices Shajid chose, as bulbul:v4-flash personas (v3 REST
 // first-audio measured ~1.0-1.9s; v4-flash is Sarvam's low-latency
 // tier). Falls back to bulbul:v3 names if v4 ever rejects a persona.
