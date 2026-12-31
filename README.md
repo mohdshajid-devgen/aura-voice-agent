@@ -23,13 +23,22 @@ Customer speaks -> echo-cancelled mic recording + VAD end-of-speech
   -> Gemini 3.5 Flash-Lite (`gemini-3.5-flash-lite`) if a Gemini key is set.
 - Language rule: pure Hindi -> Hindi, pure English -> English, mixed ->
   Hinglish, in both the transcript script and Aria's reply.
-- Manager panel: speed 0.7-1.3x, Friendly/Formal/Empathetic tone, four
-  voices with preview, language, reply length and custom instructions
-  with an explicit Save button. Changes apply from the next reply,
-  even mid-call; brand policy always wins over custom instructions.
+- Manager panel, grouped as Voice configuration / Conversation style /
+  Language / Instructions: speed 0.7-1.3x, Friendly/Formal/Empathetic
+  tone, four voices with preview, language, reply length and custom
+  instructions with an explicit Save button. Changes apply from the
+  next reply, even mid-call, and a small confirmation note says so;
+  brand policy always wins over custom instructions.
+- The call card shows a live call timer; the finished call's duration
+  is saved in its record.
 - Call records keep the timestamped transcript, tools used, honest
   per-reply timings (reply ready + voice started) and a structured
-  JSON record; history survives refresh.
+  JSON record; history survives refresh. Clicking a call in the
+  history shows a scannable call summary card (intent, resolution,
+  order, tools, handoff, language, customer verified, duration) above
+  the JSON; the page does not auto-scroll when a call ends.
+- Footer links go straight to this GitHub repo, the README and
+  DECISIONS.md, so an evaluator never has to guess where they are.
 - Aria speaks the first sentence as soon as it arrives instead of waiting
   for the full reply, so the customer hears her start quickly.
 - Order rules (verify phone digits, cancel only while Processing) are
@@ -45,10 +54,13 @@ Customer speaks -> echo-cancelled mic recording + VAD end-of-speech
 ## Make It Your Own — Option A: Manager dashboard
 
 The dashboard shows total calls, resolved calls, human handoffs and
-resolution rate, all calculated from the same call records the app
-already saves. Call history can be searched and filtered, and a
-selected call's transcript can be exported as a text file. It helps a support manager see in seconds whether Aria is resolving
-calls or handing too many to humans, and which problems keep repeating.
+resolution rate (resolved calls ÷ total calls; human handoffs are not
+counted as resolved), all calculated from the same call records the
+app already saves — nothing is hardcoded. Call history can be
+searched and filtered (all / resolved / human handoffs), and a
+selected call's transcript can be exported as a text file. It helps a
+support manager see in seconds whether Aria is resolving calls or
+handing too many to humans, and which problems keep repeating.
 
 ## Voice choices
 
