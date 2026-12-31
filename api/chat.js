@@ -107,8 +107,8 @@ export const config = { regions: ["bom1"] }; // Mumbai: close to Sarvam + Indian
 // original single GROQ_API_KEY. Keys stay server-side only.
 function groqKeys() {
   const pool = (process.env.GROQ_API_KEYS || "").split(",").map(k => k.trim()).filter(Boolean);
-  if (process.env.GROQ_API_KEY && !pool.includes(process.env.GROQ_API_KEY)) pool.unshift(process.env.GROQ_API_KEY);
-  return pool;
+  if (process.env.GROQ_API_KEY) pool.unshift(process.env.GROQ_API_KEY);
+  return [...new Set(pool)]; // distinct keys only; count is safe to report, values never leave the server
 }
 async function callBrain({ settings, messages, extra = [], withTools = true, temperature = 0.65, provider = "" }) {
   // Gemini tool calls carry extra_content.thought_signature, which
@@ -176,7 +176,7 @@ export default async function handler(req, res) {
       } catch { /* keep first reply */ }
     }
     return res.status(200).json({ content: msg.content || "", tool_calls: msg.tool_calls || [],
-      provider: msg._provider || "", model: msg._model || "" });
+      provider: msg._provider || "", model: msg._model || "", groqPoolSize: groqKeys().length });
   } catch (e) {
     return res.status(502).json({ error: "The voice service is busy right now. Please try again in a few seconds." });
   }
