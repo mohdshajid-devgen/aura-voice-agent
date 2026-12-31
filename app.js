@@ -519,13 +519,14 @@ function userSaid(text, typed=false) {
   askBrain();
   return true;
 }
-// Silence check-in (PDF: check in once, then politely end) — but only
-// mid-conversation: never right after the greeting, never while the
-// customer is speaking/typing, and with a patient 25s wait, not 12s.
+// Silence check-in (PDF: check in once, then politely end) — also
+// after the greeting if the customer never speaks (Shajid caught
+// 31 Dec: greeting ke baad sirf sunti rehti thi), never while the
+// customer is speaking/typing, patient 25s wait.
 function armSilence() {
   clearTimeout(silenceTimer);
-  if (!call || !userHasSpoken || ariaSpeaking) return;
-  const wait = Math.max(4000, 25000 - (Date.now() - (lastSpeechAt || Date.now())));
+  if (!call || ariaSpeaking) return;
+  const wait = userHasSpoken ? Math.max(4000, 25000 - (Date.now() - (lastSpeechAt || Date.now()))) : 25000;
   silenceTimer = setTimeout(() => {
     if (!call || ariaSpeaking || thinking) return;
     pauseRecog(); // check-in must not hear itself
@@ -552,7 +553,7 @@ function startCall(opts={}) {
   // before listening, so recognition always owns the mic alone.
   const greet = "Hello, thank you for calling Aura Skincare. I am Aria. How can I help you today?";
   call.messages.push({ role:"assistant", content:greet }); addTurn("Aria", greet);
-  if(!opts.silent) speak(greet); else setStatus("Your turn");
+  if(!opts.silent) speak(greet, armSilence); else { setStatus("Your turn"); armSilence(); }
   fetch("/api/tts").catch(()=>{}); startMic(); // warm TTS fn + Sarvam STT listening; typed box still works if denied
 }
 function endCall() {
