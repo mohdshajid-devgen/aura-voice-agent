@@ -10,7 +10,7 @@ Built for the Datastraw AI + Tech Intern assessment.
 
 ```
 Customer speaks -> echo-cancelled mic recording + VAD end-of-speech
-                -> /api/stt -> Sarvam Saaras v3 STT (codemix: Hinglish stays Hinglish)
+                -> /api/stt -> Sarvam Saaras v4 STT (v3 fallback; codemix: Hinglish stays Hinglish)
                 -> /api/chat serverless function -> Groq openai/gpt-oss-20b (tool calling)
                 -> tools run in code (order lookup / cancel / human handoff)
                 -> /api/tts -> Sarvam Bulbul v4-flash voice (speed + voice from control panel)
