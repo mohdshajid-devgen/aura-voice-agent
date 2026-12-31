@@ -65,8 +65,8 @@ handing too many to humans, and which problems keep repeating.
 ## Voice choices
 
 Natural voice via Sarvam Bulbul v4-flash (v3 fallback if a persona is rejected) (built for Hindi/Hinglish/Indian
-English; I tested the full female catalog and kept four panel voices —
-Ishita (default), Ritu, Suhani and Roopa, each with preview;
+English; I tested the full female catalog and kept two panel voices —
+Roopa (default) and Suhani, each with preview;
 speed = pace, key only in the SARVAM_API_KEY server env var). There is
 deliberately no browser-voice fallback: on phone tests the browser
 voice kept speaking after End Call (ghost speech), so it was removed
