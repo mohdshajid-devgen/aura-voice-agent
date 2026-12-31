@@ -500,7 +500,7 @@ async function askBrain() {
     // After a human handoff Aria's job is done: speak the handoff
     // line, then end the call and close the mic (Shajid caught
     // 31 Dec: mic stayed open/Listening after handoff).
-    speak(text, call.handedOff ? endCall : armSilence, voiceStarted);
+    speak(text, armSilence, voiceStarted);
     return;
   }
 }
