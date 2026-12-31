@@ -14,6 +14,7 @@
   <section class="card call" aria-label="Voice call">
     <p class="eyebrow">Customer call</p>
     <div id="orb" aria-hidden="true"></div>
+    <div class="call-meta"><span id="callTimer">00:00</span></div>
     <p id="hint">Tap Start Call and just talk. Aria listens after she speaks — English, Hindi or Hinglish.</p>
     <div class="row">
       <button id="startBtn" class="primary">Start Call</button>
@@ -76,8 +77,10 @@
     <h2>Dashboard</h2>
     <div id="dashboard" class="stats"></div>
     <div class="section-head"><h3>Call history</h3></div>
+    <div class="history-tools"><input id="historySearch" placeholder="Search call, order, intent…"><select id="historyFilter"><option value="all">All calls</option><option value="RESOLVED">Resolved</option><option value="HANDED_OFF">Human handoffs</option></select></div>
     <div id="history"></div>
     <div class="section-head"><h3>Selected call record</h3></div>
+    <button id="exportTranscript" class="ghost">Export transcript (.txt)</button>
     <pre id="record">End a call to see its structured record here.</pre>
   </section>
 </main>
