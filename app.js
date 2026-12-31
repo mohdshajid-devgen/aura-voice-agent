@@ -450,7 +450,7 @@ async function askBrain() {
     try {
       const r = await fetch("/api/chat", { method:"POST", headers:{ "Content-Type":"application/json" },
         // voice deliberately NOT sent: speaker must never affect reply language
-        body: JSON.stringify({ messages: call.messages, settings: { tone:settings.tone, language:settings.language, replyLength:settings.replyLength, customInstructions:settings.customInstructions } }) });
+        body: JSON.stringify({ messages: call.messages, verifiedOrder: call.verifiedOrder || null, settings: { tone:settings.tone, language:settings.language, replyLength:settings.replyLength, customInstructions:settings.customInstructions } }) });
       data = await r.json();
       if (!r.ok) throw new Error(data.error || "Provider error");
     } catch (e) {
@@ -465,8 +465,19 @@ async function askBrain() {
       for (const tc of data.tool_calls) {
         const name = tc.function.name; call.toolsUsed.push(name);
         let args = {}; try { args = JSON.parse(tc.function.arguments || "{}"); } catch {}
-        if (args.order_id) { call.orderId = args.order_id; call.verified = true; }
         const result = tools[name] ? tools[name](args) : { ok:false, message:"Unknown tool" };
+        // Remember the verified order in code (only on a successful
+        // lookup/cancel, never on a failed check or a handoff), so a
+        // follow-up like "mainne kya order kiya hai" is answered from
+        // it instead of being treated as unknown. Phone digits are
+        // not kept or resent.
+        if (result.ok && name === "get_order_details" && result.order_id) {
+          const { phone_last4, ok, ...order } = result;
+          call.verifiedOrder = order; call.orderId = result.order_id; call.verified = true;
+        } else if (result.ok && name === "cancel_order" && call.verifiedOrder) {
+          call.verifiedOrder = { ...call.verifiedOrder, status: "Cancelled" };
+          call.orderId = call.verifiedOrder.order_id; call.verified = true;
+        }
         call.messages.push({ role:"tool", tool_call_id:tc.id, content:JSON.stringify(result) });
       }
       continue; // let the model word the result
@@ -516,7 +527,7 @@ function armSilence() {
 }
 function startCall(opts={}) {
   call = { id:"CALL-" + String(history.length + 1).padStart(4,"0"), started:new Date(),
-    messages:[], transcript:[], toolsUsed:[], handedOff:false, orderId:null, verified:false, lang:"english" };
+    messages:[], transcript:[], toolsUsed:[], handedOff:false, orderId:null, verified:false, verifiedOrder:null, lang:"english" };
   $("transcript").innerHTML = ""; $("handoff").hidden = true; $("error").textContent = "";
   $("startBtn").disabled = true; $("endBtn").disabled = false;
   checkedIn = false; userHasSpoken = false; listening = false;
