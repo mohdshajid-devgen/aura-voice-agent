@@ -44,9 +44,10 @@ Customer speaks -> echo-cancelled mic recording + VAD end-of-speech
 
 ## Make It Your Own — Option A: Manager dashboard
 
-The dashboard shows calls handled, share resolved, top call reasons and
-calls needing follow-up, all from the same call records the app already
-saves. It helps a support manager see in seconds whether Aria is resolving
+The dashboard shows total calls, resolved calls, human handoffs and
+resolution rate, all calculated from the same call records the app
+already saves. Call history can be searched and filtered, and a
+selected call's transcript can be exported as a text file. It helps a support manager see in seconds whether Aria is resolving
 calls or handing too many to humans, and which problems keep repeating.
 
 ## Voice choices
