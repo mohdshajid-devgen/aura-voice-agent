@@ -1,43 +1,86 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Aria — Aura Skincare Voice Support</title><link rel="stylesheet" href="style.css"></head>
+<title>Aria — Aura Skincare Voice Support</title>
+<meta name="description" content="Aria, the AI voice support agent for Aura Skincare. Talk in English, Hindi or Hinglish.">
+<link rel="stylesheet" href="style.css"></head>
 <body>
-<header><div class="logo">A</div><div><h1>Aria</h1><p>Aura Skincare voice support</p></div>
-<span id="status" class="pill">Ready</span></header>
+<header>
+  <div class="brand"><span class="logo" aria-hidden="true">A</span>
+    <div><h1>Aria</h1><p>Aura Skincare · voice support</p></div>
+  </div>
+  <span id="status" class="pill">Ready</span>
+</header>
 <main>
-<section class="card call">
-  <div id="orb"></div>
-  <p id="hint">Click Start Call and just talk — Aria listens after she speaks. English, Hindi or Hinglish.</p>
-  <div class="row"><button id="startBtn" class="primary">Start Call</button>
-  <button id="endBtn" disabled>End Call</button></div>
-  <div class="mic-wrap"><button id="micBtn" aria-label="Tap to talk. Tap while Aria is speaking to interrupt her.">
-    <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
-  </button><span id="micLabel">Tap mic to talk</span></div>
-  <div class="row typed-row"><input id="typed" placeholder="Type your question here"><button id="sendBtn" class="primary">Send</button></div><p class="note">Natural call: Aria listens automatically after she finishes speaking — no button press each turn. While she is speaking, just talk over her (echo cancellation watches for your voice) or tap the mic, and she will stop and listen. Tap mic while listening to mute.</p>
-  <p id="error" class="error"></p>
-  <div id="handoff" class="handoff" hidden></div>
-  <h3>Live transcript</h3><div id="transcript"></div>
-</section>
-<section class="card">
-  <h2>Manager control panel</h2>
-  <label>Speed <span id="speedVal">1.0x</span><input id="speed" type="range" min="0.7" max="1.3" step="0.05" value="1"></label>
-  <label>Tone <select id="tone"><option>Friendly</option><option>Formal</option><option>Empathetic</option></select></label>
-  <label>Voice <select id="voice"></select></label>
-  <button id="previewVoice">Preview voice</button>
-  <label>Language <select id="language"><option value="auto">Auto-detect</option><option value="en">English</option><option value="hi">Hindi</option><option value="hinglish">Hinglish</option></select></label>
-  <label>Reply length <select id="replyLength"><option>Short</option><option>Detailed</option></select></label>
-  <label>Custom instructions<textarea id="custom" rows="3" placeholder="e.g. Tell customers about this week's offer, 10% off orders above Rs 999."></textarea></label>
-<div class="row" style="justify-content:flex-start"><button id="saveCustom" class="primary">Save instructions</button><span id="customSaved" class="note" role="status"></span></div>
-  <p class="note">Speed, tone and voice apply from Aria's next reply, even mid-call. Changing the voice plays a preview only when no call is running; during a call it applies silently from the next reply. Voices: four Sarvam voices chosen after testing — Ishita (default), Ritu, Suhani and Roopa, each with preview. Voice changes only the speaker - Aria always replies in the language the customer uses. Brand policy always wins over custom instructions.</p>
-  <button id="resetSettings">Reset to default</button>
-  <h3>Test helper — sample orders</h3><p class="note">Tap an order to fill the question box with a ready-to-send question.</p><div id="orders"></div>
-  <button id="resetData">Reset demo data</button>
-</section>
-<section class="card wide">
-  <h2>Manager dashboard</h2><div id="dashboard" class="stats"></div>
-  <h2>Call history</h2><div id="history"></div>
-  <h3>Selected call record</h3><pre id="record">End a call to see its structured record here.</pre>
-</section>
+  <section class="card call" aria-label="Voice call">
+    <p class="eyebrow">Customer call</p>
+    <div id="orb" aria-hidden="true"></div>
+    <p id="hint">Tap Start Call and just talk. Aria listens after she speaks — English, Hindi or Hinglish.</p>
+    <div class="row">
+      <button id="startBtn" class="primary">Start Call</button>
+      <button id="endBtn" disabled>End Call</button>
+    </div>
+    <div class="mic-wrap">
+      <button id="micBtn" aria-label="Tap to talk. Tap while Aria is speaking to interrupt her.">
+        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+      </button>
+      <span id="micLabel">Tap mic to talk</span>
+    </div>
+    <div class="row typed-row">
+      <input id="typed" placeholder="Or type your question…" autocomplete="off">
+      <button id="sendBtn" class="primary">Send</button>
+    </div>
+    <p class="note">No button press each turn — Aria listens automatically. Talk over her, or tap the mic, to interrupt.</p>
+    <p id="error" class="error" role="alert"></p>
+    <div id="handoff" class="handoff" hidden></div>
+    <div class="section-head"><h3>Live transcript</h3></div>
+    <div id="transcript"><p class="empty">Your conversation will appear here.</p></div>
+  </section>
+
+  <section class="card" aria-label="Manager control panel">
+    <p class="eyebrow">Manager</p>
+    <h2>Control panel</h2>
+    <p class="note">Changes apply from Aria's next reply, even mid-call.</p>
+
+    <label class="field">Speed <span id="speedVal" class="value">1.0x</span>
+      <input id="speed" type="range" min="0.7" max="1.3" step="0.05" value="1"></label>
+
+    <div class="grid2">
+      <label class="field">Tone
+        <select id="tone"><option>Friendly</option><option>Formal</option><option>Empathetic</option></select></label>
+      <label class="field">Language
+        <select id="language"><option value="auto">Auto-detect</option><option value="en">English</option><option value="hi">Hindi</option><option value="hinglish">Hinglish</option></select></label>
+      <label class="field">Voice
+        <select id="voice"></select></label>
+      <label class="field">Reply length
+        <select id="replyLength"><option>Short</option><option>Detailed</option></select></label>
+    </div>
+    <button id="previewVoice" class="ghost">▶ Preview voice</button>
+    <p class="note">Four Sarvam voices, chosen after testing: Ishita (default), Ritu, Suhani, Roopa. Preview plays only when no call is running.</p>
+
+    <label class="field">Custom instructions
+      <textarea id="custom" rows="3" placeholder="e.g. Tell customers about this week's offer, 10% off orders above Rs 999."></textarea></label>
+    <div class="row left">
+      <button id="saveCustom" class="primary">Save instructions</button>
+      <span id="customSaved" class="note" role="status"></span>
+    </div>
+    <p class="note">Brand policy always wins over custom instructions.</p>
+    <button id="resetSettings" class="ghost">Reset to default</button>
+
+    <div class="section-head"><h3>Test helper</h3><p class="note">Tap a sample order to fill the question box.</p></div>
+    <div id="orders"></div>
+    <button id="resetData" class="ghost">Reset demo data</button>
+  </section>
+
+  <section class="card wide" aria-label="Dashboard and call history">
+    <p class="eyebrow">Manager</p>
+    <h2>Dashboard</h2>
+    <div id="dashboard" class="stats"></div>
+    <div class="section-head"><h3>Call history</h3></div>
+    <div id="history"></div>
+    <div class="section-head"><h3>Selected call record</h3></div>
+    <pre id="record">End a call to see its structured record here.</pre>
+  </section>
 </main>
+<footer>Aria is a demo voice agent for the fictional Aura Skincare. Orders shown are sample data.</footer>
 <script type="module" src="app.js"></script>
 </body></html>
