@@ -305,14 +305,24 @@ async function speakSarvam(text, prof, mySeq, finish, onFirstAudio){
   // played via MediaSource as bytes arrive instead of waiting for the
   // full clip + base64. Falls back to blob, then browser voice.
   const lang = /[\u0900-\u097F]/.test(text) || /\b(hai|hain|kitna|kitne|mera|meri|kya|nahi|kar|karo|do|batao|batati|chahiye|aap|mujhe|zaroor|bilkul|par|se|ka|ki|ke|mein|aur|lagta|hoga|dhanyavaad|shukriya)\b/i.test(text) ? "hi-IN" : "en-IN"; // language from reply text, never from selected voice
+  let audioStarted = false;
   try{
     const r = await fetch("/api/tts",{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({text:speakable(text),voice:prof.id,speed:settings.speed,language:lang})});
     if(!r.ok || !r.body) throw new Error("tts "+r.status);
     if(mySeq!==speakSeq){ r.body.cancel().catch(()=>{}); return; }
-    await playStream(r.body, mySeq, onFirstAudio);
+    await playStream(r.body, mySeq, () => { audioStarted = true; onFirstAudio && onFirstAudio(); });
     if(mySeq===speakSeq) finish();
-  }catch(e){ if(mySeq===speakSeq) speakBrowser(text, prof, mySeq, finish, onFirstAudio); }
+  }catch(e){
+    // Browser voice is ONLY for Sarvam being unreachable before any
+    // audio played. Never after hangup/interrupt (stale sequence -
+    // detaching the element fires its error handler, which used to
+    // queue the whole reply in browser TTS after End Call), and
+    // never replay a reply Sarvam already started speaking.
+    if(mySeq!==speakSeq) return;
+    if(audioStarted){ finish(); return; }
+    speakBrowser(text, prof, mySeq, finish, onFirstAudio);
+  }
 }
 async function playStream(body, mySeq, onFirstAudio){
   const reader = body.getReader(); activeTtsReader = reader;
@@ -380,6 +390,7 @@ function speak(text, done, onFirstAudio) {
 }
 function speakBrowser(text, prof, mySeq, finish, onFirstAudio){ speakBrowserChunks(text, prof, mySeq, finish, onFirstAudio); }
 function speakBrowserChunks(text, prof, mySeq, finish, onFirstAudio){
+  if(mySeq!==speakSeq) return; // stale (hung up / interrupted): queue nothing
   const vs = rawVoices();
   const chunks = speakable(text).match(/[^.!?।]+[.!?।]?/g)?.map(c => c.trim()).filter(Boolean) || [text];
   let remaining = chunks.length;
@@ -390,9 +401,10 @@ function speakBrowserChunks(text, prof, mySeq, finish, onFirstAudio){
     else u.lang = /[\u0900-\u097F]/.test(chunk) ? "hi-IN" : "en-IN";
     u.pitch = prof?.pitch ?? 1;
     u.rate = Math.min(2, Math.max(0.5, Number(settings.speed) * (prof?.rateMul ?? 1) * (i === 0 ? 1 : 0.99)));
-    u.onstart = () => { onFirstAudio && onFirstAudio(); };
+    u.onstart = () => { if(mySeq!==speakSeq){ try{ speechSynthesis.cancel(); }catch{} return; }
+      onFirstAudio && onFirstAudio(); };
     u.onend = u.onerror = () => { if (--remaining <= 0) finish(); };
-    speechSynthesis.speak(u);
+    if(mySeq===speakSeq) speechSynthesis.speak(u);
   });
   if (!chunks.length) finish();
 }
