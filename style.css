@@ -159,3 +159,24 @@ pre{white-space:pre-wrap;overflow:auto;background:#2a2019;color:#f3e7d7;
 .history-tools input,.history-tools select{margin:0}
 #exportTranscript{margin:0 0 10px}
 @media(max-width:560px){.history-tools{grid-template-columns:1fr}}
+
+/* Footer project links + settings toast (ivory/clay, no green) */
+.footer-links{display:flex;flex-wrap:wrap;gap:8px 18px;justify-content:center;margin-top:10px}
+.footer-links a{color:var(--clay-dark);font-weight:700;text-decoration:none}
+.footer-links a:hover{text-decoration:underline}
+.settings-toast{margin-top:12px;padding:10px 13px;border:1px solid var(--line-strong);border-radius:12px;
+  background:var(--clay-soft);color:var(--clay-dark);font-size:14px;font-weight:700}
+
+/* Call summary card (merged from aria-lab2, 31 Dec) */
+.call-summary{margin:0 0 12px;padding:18px;border:1px solid var(--line);border-radius:14px;background:#f6efe3}
+.call-summary h4{font-family:Georgia,"Times New Roman",serif;font-size:18px;margin:0 0 14px}
+.call-summary dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:1fr;gap:12px;margin:0}
+.call-summary dl div{display:flex;flex-direction:column;justify-content:space-between;gap:6px;min-height:68px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.call-summary dt{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.call-summary dd{margin:0;font-weight:700;overflow-wrap:anywhere}
+.call-summary p{margin-top:14px;color:var(--muted);font-size:14px}
+@media(max-width:640px){
+  .call-summary{padding:14px}
+  .call-summary dl{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .call-summary dl div:last-child{grid-column:1/-1}
+}
