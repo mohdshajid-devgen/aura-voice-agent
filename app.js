@@ -579,6 +579,13 @@ function bindSettings() {
   paintSpeed();
   $("speedVal").textContent = Number(settings.speed).toFixed(2).replace(/0$/,"") + "x";
   const preview = () => speak("Hello, I am Aria from Aura Skincare. How can I help you today?");
+  // Visible Save for custom instructions: typing already stores them,
+  // but a manager needs a button and a clear "saved" confirmation.
+  $("saveCustom").onclick = () => { settings.customInstructions = $("custom").value;
+    store.set("aria_settings", settings);
+    $("customSaved").textContent = "✓ Saved — Aria will use this from her next reply.";
+    setTimeout(() => { $("customSaved").textContent = ""; }, 4000); };
+  $("custom").addEventListener("input", () => { $("customSaved").textContent = ""; });
   $("previewVoice").onclick = preview;
   $("voice").addEventListener("change", preview); // hear the new voice at once
   $("resetSettings").onclick = () => { settings = { speed:1, tone:"Friendly", voice:settings.voice, language:"auto", replyLength:"Short", customInstructions:"" };
