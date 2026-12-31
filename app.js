@@ -259,7 +259,6 @@ const SARVAM_VOICES = [
   { id:"sarvam-roopa", label:"Roopa (Sarvam)", sarvam:true },
 ];
 function voiceProfiles() { return SARVAM_VOICES; }
-function rawVoices() { try { return speechSynthesis.getVoices() || []; } catch { return []; } }
 function currentProfile() {
   const ps = voiceProfiles();
   return ps.find(p => p.id === settings.voice)
@@ -273,15 +272,6 @@ function fillVoices() {
   if (keep) sel.value = keep;
 }
 fillVoices();
-function bestBaseVoice(text) {
-  // Emergency fallback only (Sarvam unreachable): any browser voice, so
-  // the link never goes silent. Not a selectable option.
-  const vs = rawVoices(); if (!vs.length) return null;
-  const devanagari = /[\u0900-\u097F]/.test(text);
-  const pick = pred => vs.filter(pred)[0];
-  return (devanagari ? pick(v => /^hi/i.test(v.lang)) : pick(v => /en[-_]IN/i.test(v.lang)))
-    || pick(v => /^en/i.test(v.lang)) || pick(v => /^hi/i.test(v.lang)) || vs[0];
-}
 function speakable(text) {
   return text.replace(/\*+/g, "").replace(/₹\s?([\d,]+)/g, "$1 rupees")
     .replace(/\bRs\.?\s?([\d,]+)/g, "$1 rupees").replace(/%/g, " percent")
@@ -291,11 +281,10 @@ function speakable(text) {
 // the in-flight TTS stream reader (queued chunks must never resume),
 // resolve the playback wait, and detach the audio element. Callers
 // bump speakSeq first so a TTS fetch still in flight, or a browser-
-// voice fallback, sees a stale sequence and stays silent. Without
+// stale sequence and stays silent. Without
 // this, End Call paused the element but playStream kept buffering
 // and called audio.play() again - ghost speech after hangup.
 function stopVoice(){
-  try{ speechSynthesis.cancel(); }catch{}
   if(activeTtsReader){ try{ activeTtsReader.cancel().catch(()=>{}); }catch{} activeTtsReader=null; }
   if(playbackStop){ const stop=playbackStop; playbackStop=null; stop(); }
   if(currentAudio){ try{ currentAudio.pause(); currentAudio.removeAttribute("src"); currentAudio.load(); }catch{} currentAudio=null; }
@@ -303,7 +292,9 @@ function stopVoice(){
 async function speakSarvam(text, prof, mySeq, finish, onFirstAudio){
   // Streaming TTS (latency fix): one request for the whole reply, audio
   // played via MediaSource as bytes arrive instead of waiting for the
-  // full clip + base64. Falls back to blob, then browser voice.
+  // full clip + base64. No browser-voice fallback (removed 31 Dec
+  // at Shajid's direction): if Sarvam fails, Aria stays silent and
+  // the reply is text-only in the transcript.
   const lang = /[\u0900-\u097F]/.test(text) || /\b(hai|hain|kitna|kitne|mera|meri|kya|nahi|kar|karo|do|batao|batati|chahiye|aap|mujhe|zaroor|bilkul|par|se|ka|ki|ke|mein|aur|lagta|hoga|dhanyavaad|shukriya)\b/i.test(text) ? "hi-IN" : "en-IN"; // language from reply text, never from selected voice
   let audioStarted = false;
   try{
@@ -314,14 +305,13 @@ async function speakSarvam(text, prof, mySeq, finish, onFirstAudio){
     await playStream(r.body, mySeq, () => { audioStarted = true; onFirstAudio && onFirstAudio(); });
     if(mySeq===speakSeq) finish();
   }catch(e){
-    // Browser voice is ONLY for Sarvam being unreachable before any
-    // audio played. Never after hangup/interrupt (stale sequence -
-    // detaching the element fires its error handler, which used to
-    // queue the whole reply in browser TTS after End Call), and
-    // never replay a reply Sarvam already started speaking.
+    // No browser voice, ever (Shajid, 31 Dec): if Sarvam fails, Aria
+    // stays silent and the reply remains text-only. This also kills
+    // the ghost speech after End Call, where detaching the audio
+    // element queued the whole reply in browser TTS.
     if(mySeq!==speakSeq) return;
-    if(audioStarted){ finish(); return; }
-    speakBrowser(text, prof, mySeq, finish, onFirstAudio);
+    if(!audioStarted) $("error").textContent = "⚠️ Voice service could not speak this reply — please read it above.";
+    finish();
   }
 }
 async function playStream(body, mySeq, onFirstAudio){
@@ -385,30 +375,8 @@ function speak(text, done, onFirstAudio) {
   let finished=false;
   const finish=()=>{ if(finished||mySeq!==speakSeq) return; finished=true; ariaSpeaking=false;
     $("orb").className=""; if(call) setStatus("Listening"); else updateMic(); done&&done(); scheduleAutoListen(150); };
-  if(prof?.sarvam){ speakSarvam(text, prof, mySeq, finish, onFirstAudio); return; }
-  speakBrowserChunks(text, prof, mySeq, finish, onFirstAudio);
+  speakSarvam(text, prof, mySeq, finish, onFirstAudio); // Sarvam only
 }
-function speakBrowser(text, prof, mySeq, finish, onFirstAudio){ speakBrowserChunks(text, prof, mySeq, finish, onFirstAudio); }
-function speakBrowserChunks(text, prof, mySeq, finish, onFirstAudio){
-  if(mySeq!==speakSeq) return; // stale (hung up / interrupted): queue nothing
-  const vs = rawVoices();
-  const chunks = speakable(text).match(/[^.!?।]+[.!?।]?/g)?.map(c => c.trim()).filter(Boolean) || [text];
-  let remaining = chunks.length;
-  chunks.forEach((chunk, i) => {
-    const u = new SpeechSynthesisUtterance(chunk);
-    let v = bestBaseVoice(chunk);
-    if (v) { u.voice = v; u.lang = v.lang; }
-    else u.lang = /[\u0900-\u097F]/.test(chunk) ? "hi-IN" : "en-IN";
-    u.pitch = prof?.pitch ?? 1;
-    u.rate = Math.min(2, Math.max(0.5, Number(settings.speed) * (prof?.rateMul ?? 1) * (i === 0 ? 1 : 0.99)));
-    u.onstart = () => { if(mySeq!==speakSeq){ try{ speechSynthesis.cancel(); }catch{} return; }
-      onFirstAudio && onFirstAudio(); };
-    u.onend = u.onerror = () => { if (--remaining <= 0) finish(); };
-    if(mySeq===speakSeq) speechSynthesis.speak(u);
-  });
-  if (!chunks.length) finish();
-}
-
 // ---------- call flow ----------
 function setStatus(s) { $("status").textContent = s; updateMic(); }
 // Mic button exists only during a call, entering with an animation.
@@ -587,7 +555,7 @@ function endCall() {
   if (!call) return;
   // Silence everything, including speech not yet started: bump the
   // sequence first so in-flight TTS fetches, queued stream chunks,
-  // browser-voice fallbacks and pending brain replies all see a
+  // pending brain replies all see a
   // stale generation and drop. Then cancel the stream + element.
   speakSeq++;
   clearTimeout(silenceTimer); clearTimeout(resumeTimer); clearInterrupt(); ariaSpeaking=false; thinking=false; listening=false;
