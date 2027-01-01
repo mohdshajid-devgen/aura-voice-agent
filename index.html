@@ -1,96 +1,164 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Aria — Aura Skincare Voice Support</title>
-<meta name="description" content="Aria, the AI voice support agent for Aura Skincare. Talk in English, Hindi or Hinglish.">
-<link rel="stylesheet" href="style.css"></head>
-<body>
-<header>
-  <div class="brand"><span class="logo" aria-hidden="true">A</span>
-    <div><h1>Aria</h1><p>Aura Skincare · voice support</p></div>
-  </div>
-  <span id="status" class="pill">Ready</span>
-</header>
-<main>
-  <section class="card call" aria-label="Voice call">
-    <p class="eyebrow">Customer call</p>
-    <div id="orb" aria-hidden="true"></div>
-    <div class="call-meta"><span id="callTimer">00:00</span></div>
-    <p id="hint">Tap Start Call and just talk. Aria listens after she speaks — English, Hindi or Hinglish.</p>
-    <div class="row">
-      <button id="startBtn" class="primary">Start Call</button>
-      <button id="endBtn" disabled>End Call</button>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Aria — Aura Skincare Voice Support</title>
+    <meta name="description" content="Aria, the AI voice support agent for Aura Skincare. Talk in English, Hindi or Hinglish." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400&display=swap" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="x-app" id="top">
+      <aside class="x-side">
+        <div class="x-brand">Aura Skincare<small>Aria voice support</small></div>
+        <nav class="x-nav" aria-label="Views">
+          <button data-tab="call" aria-current="page"><svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>Live Call</button>
+          <button data-tab="controls"><svg viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>Voice Controls</button>
+          <button data-tab="history"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Call History</button>
+          <button data-tab="dashboard"><svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>Manager Dashboard</button>
+        </nav>
+      </aside>
+      <div class="x-main">
+        <header class="x-top">
+          <h1 id="pageTitle">Live Call</h1>
+          <div class="x-meta">
+            <a href="https://github.com/mohdshajid-devgen/aura-voice-agent" target="_blank" rel="noreferrer">GitHub repo</a>
+            <a href="https://github.com/mohdshajid-devgen/aura-voice-agent#readme" target="_blank" rel="noreferrer">README</a>
+            <a href="https://github.com/mohdshajid-devgen/aura-voice-agent/blob/main/DECISIONS.md" target="_blank" rel="noreferrer">DECISIONS.md</a>
+          </div>
+        </header>
+        <main class="x-body">
+          <section id="v-live" class="x-live" data-panel="call" aria-label="Voice call">
+            <div class="x-col">
+              <div class="x-card x-call" id="callcard" data-s="idle">
+                <div class="x-orb" id="orb" aria-hidden="true"></div>
+                <div class="x-name">Aria</div>
+                <div class="x-sub">Aura Skincare support</div>
+                <span class="x-pill x-state" role="status"><span class="x-wave" aria-hidden="true"><b></b><b></b><b></b><b></b><b></b></span><span id="status">Idle</span></span>
+                <span class="x-pill" id="callTimer" hidden>00:00</span>
+                <div class="x-row">
+                  <button class="x-btn x-btn--acc" id="startBtn">Start Call</button>
+                  <button class="x-btn x-btn--end" id="endBtn" disabled>End Call</button>
+                </div>
+                <p class="x-miclabel" id="micLabel"></p>
+              </div>
+              <div class="x-card">
+                <h2>Transcript</h2>
+                <div class="x-tx" id="transcript"><p class="x-empty">Start a call, or type a customer message below.</p></div>
+                <div class="x-banner" id="error" role="alert"></div>
+                <div class="x-input">
+                  <button class="x-btn" id="micBtn" aria-label="Tap to talk. Tap while Aria is speaking to interrupt her." title="Speak"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+                  <input id="typed" type="text" placeholder="Type what the customer says" autocomplete="off" aria-label="Customer message" />
+                  <button class="x-btn x-btn--acc" id="sendBtn">Send</button>
+                </div>
+                <p class="x-hint x-hintrow">No button press each turn — Aria listens automatically. Talk over her, or tap the mic, to interrupt.</p>
+              </div>
+            </div>
+            <div class="x-col">
+              <div class="x-card">
+                <h2>Test helper</h2>
+                <ul class="x-orders" id="orders"></ul>
+                <button class="x-btn x-btn--sm" id="resetData">Reset demo data</button>
+                <p class="x-hint">Tap a sample order to fill the question box.</p>
+              </div>
+              <div class="x-card x-hand" id="handoff" hidden>
+                <h2>Human handoff</h2>
+                <dl id="handdl"></dl>
+              </div>
+            </div>
+          </section>
+          <section id="v-voice" class="x-vc" data-panel="controls" aria-label="Manager control panel" hidden>
+            <div class="x-card">
+              <h2>How Aria sounds and replies</h2>
+              <div class="x-fld"><div class="x-lab"><label for="speed">Speed</label><span class="x-tag x-tag--live">Live · next reply</span></div>
+                <div class="x-range"><input type="range" id="speed" min="0.7" max="1.3" step="0.05" value="1" /><output id="speedVal" for="speed">1.00x</output></div></div>
+              <div class="x-fld"><div class="x-lab"><span id="l-tone">Tone</span><span class="x-tag x-tag--live">Live</span></div>
+                <div class="x-seg" role="group" aria-labelledby="l-tone" id="toneSeg"><button data-tone="Friendly">Friendly</button><button data-tone="Formal">Formal</button><button data-tone="Empathetic">Empathetic</button></div></div>
+              <div class="x-fld"><div class="x-lab"><span>Voice</span><span class="x-tag">Applies from next call</span></div>
+                <div class="x-voices" id="voiceCards"></div>
+                <p class="x-hint">Four Sarvam voices. Preview only when no call is running.</p></div>
+              <div class="x-fld"><div class="x-lab"><span id="l-lang">Language</span><span class="x-tag">Applies from next call</span></div>
+                <div class="x-seg" role="group" aria-labelledby="l-lang" id="languageSeg"><button data-language="auto">Auto-detect</button><button data-language="en">English</button><button data-language="hi">Hindi</button><button data-language="hinglish">Hinglish</button></div></div>
+              <div class="x-fld"><div class="x-lab"><span id="l-len">Reply length</span><span class="x-tag x-tag--live">Live · next reply</span></div>
+                <div class="x-seg" role="group" aria-labelledby="l-len" id="replyLengthSeg"><button data-length="Short">Short</button><button data-length="Detailed">Detailed</button></div></div>
+              <div class="x-fld"><div class="x-lab"><label for="custom">Custom instructions</label><span class="x-tag">Applies after Save</span></div>
+                <textarea class="x-ta" id="custom" placeholder="Tell customers about this week's offer, 10% off orders above ₹999."></textarea>
+                <div class="x-save-row"><button class="x-btn x-btn--acc x-btn--sm" id="saveCustom">Save instructions</button><span class="x-saved" id="customSaved" role="status"></span></div>
+                <p class="x-hint">Brand policy always wins over custom instructions.</p></div>
+              <button class="x-btn x-btn--sm" id="resetSettings">Reset to defaults</button>
+              <p class="x-toast" id="settingsToast" hidden></p>
+            </div>
+            <div class="x-col">
+              <div class="x-card x-sample"><h2>Sample reply</h2><div id="sampleReply"></div></div>
+              <details class="x-card x-pol"><summary>Brand policy</summary><ul>
+                <li>Shipping free on ₹499+, else ₹50; 3–5 business days.</li>
+                <li>Returns within 7 days of delivery: unopened, unused, original packaging.</li>
+                <li>Damaged or defective: report within 48 hours with photos for a replacement.</li>
+                <li>Cancellation only while Processing; Shipped or Out for Delivery can be refused at the door.</li>
+                <li>COD up to ₹2,500, cash or UPI.</li>
+                <li>Offers only if a manager added one.</li>
+                <li>No medical advice; suggest a doctor.</li>
+              </ul></details>
+            </div>
+          </section>
+          <section id="v-history" class="x-hist" data-panel="history" aria-label="Call history" hidden>
+            <div class="x-card">
+              <h2>Recent calls</h2>
+              <div class="x-tools">
+                <input id="historySearch" placeholder="Search call, order, intent…" aria-label="Search call history" />
+                <select id="historyFilter" aria-label="Filter call history"><option value="all">All calls</option><option value="RESOLVED">Resolved</option><option value="HANDED_OFF">Human handoffs</option></select>
+                <button class="x-btn x-btn--sm" id="resetHistory">Reset call history</button>
+              </div>
+              <div class="x-tbl"><table>
+                <thead><tr><th scope="col">Call ID</th><th scope="col">Time</th><th scope="col">Language</th><th scope="col">Intent</th><th scope="col">Order</th><th scope="col">Resolution</th><th scope="col">Duration</th></tr></thead>
+                <tbody id="historyRows"></tbody>
+              </table></div>
+              <p class="x-hint" id="historyHint">Select a call to see its transcript, tools and record.</p>
+            </div>
+          </section>
+          <section id="v-dash" class="x-dash" data-panel="dashboard" aria-label="Manager dashboard" hidden>
+            <div class="x-dfilt">
+              <div class="x-seg" role="group" aria-label="Time period" id="dper"><button data-p="all" aria-pressed="true">All time</button><button data-p="today" aria-pressed="false">Today</button></div>
+            </div>
+            <div class="x-kpis" id="dashboard">
+              <div class="x-card x-kpi"><b id="kCalls">0</b><span>Calls handled</span></div>
+              <div class="x-card x-kpi"><b id="kRes">0%</b><span>Resolved</span></div>
+              <div class="x-card x-kpi"><b id="kLat">—</b><span>Avg response time</span></div>
+              <div class="x-card x-kpi"><b id="kHo">0</b><span>Handoffs to human</span></div>
+            </div>
+            <div class="x-g2">
+              <div class="x-card"><h2>Top call reasons</h2><div id="dashReasons"></div></div>
+              <div class="x-card"><h2>Calls by language</h2><div id="dashLang"></div></div>
+            </div>
+            <div class="x-g2">
+              <div class="x-card"><h2>Needs follow-up</h2><ul class="x-fu" id="dashFollow"></ul></div>
+              <div class="x-card"><h2>Resolution</h2><div class="x-rbar" id="dashRbar" role="img"></div><dl class="x-rrows" id="dashRrows"></dl>
+                <p class="x-hint">Resolution rate = resolved calls ÷ total calls. Human handoffs are not counted as resolved.</p></div>
+            </div>
+          </section>
+          <footer class="x-foot">
+            Aria is a demo voice agent for the fictional Aura Skincare. Orders shown are sample data.
+            <a href="https://github.com/mohdshajid-devgen/aura-voice-agent" target="_blank" rel="noreferrer">GitHub repo</a> ·
+            <a href="https://github.com/mohdshajid-devgen/aura-voice-agent#readme" target="_blank" rel="noreferrer">README</a> ·
+            <a href="https://github.com/mohdshajid-devgen/aura-voice-agent/blob/main/DECISIONS.md" target="_blank" rel="noreferrer">DECISIONS.md</a>
+          </footer>
+        </main>
+      </div>
     </div>
-    <div class="mic-wrap">
-      <button id="micBtn" aria-label="Tap to talk. Tap while Aria is speaking to interrupt her.">
-        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
-      </button>
-      <span id="micLabel">Tap mic to talk</span>
-    </div>
-    <div class="row typed-row">
-      <input id="typed" placeholder="Or type your question…" autocomplete="off">
-      <button id="sendBtn" class="primary">Send</button>
-    </div>
-    <p class="note">No button press each turn — Aria listens automatically. Talk over her, or tap the mic, to interrupt.</p>
-    <p id="error" class="error" role="alert"></p>
-    <div id="handoff" class="handoff" hidden></div>
-    <div class="section-head"><h3>Live transcript</h3></div>
-    <div id="transcript"><p class="empty">Your conversation will appear here.</p></div>
-  </section>
-
-  <section class="card" aria-label="Manager control panel">
-    <p class="eyebrow">Manager</p>
-    <h2>Control panel</h2>
-    <p class="note">Changes apply from Aria's next reply, even mid-call.</p>
-
-    <div class="group"><h3>Voice configuration</h3>
-      <label class="field">Voice<select id="voice"></select></label>
-      <label class="field">Speed <span id="speedVal" class="value">1.0x</span>
-        <input id="speed" type="range" min="0.7" max="1.3" step="0.05" value="1"></label>
-      <button id="previewVoice" class="ghost">▶ Preview voice</button>
-      <p class="note">Four Sarvam voices: Ishita (default), Ritu, Suhani, Roopa. Preview only when no call is running.</p>
-    </div>
-    <div class="group"><h3>Conversation style</h3><div class="grid2">
-      <label class="field">Tone<select id="tone"><option>Friendly</option><option>Formal</option><option>Empathetic</option></select></label>
-      <label class="field">Reply length<select id="replyLength"><option>Short</option><option>Detailed</option></select></label>
-    </div></div>
-    <div class="group"><h3>Language</h3>
-      <label class="field">Reply language<select id="language"><option value="auto">Auto-detect</option><option value="en">English</option><option value="hi">Hindi</option><option value="hinglish">Hinglish</option></select></label>
-    </div>
-    <div class="group"><h3>Instructions</h3>
-      <label class="field">Custom instructions<textarea id="custom" rows="3" placeholder="e.g. Tell customers about this week's offer, 10% off orders above Rs 999."></textarea></label>
-      <div class="row left"><button id="saveCustom" class="primary">Save instructions</button><span id="customSaved" class="note" role="status"></span></div>
-      <p class="note">Brand policy always wins over custom instructions.</p>
-    </div>
-    <button id="resetSettings" class="ghost">Reset to default</button>
-    <p id="settingsToast" class="settings-toast" hidden></p>
-
-    <div class="section-head"><h3>Test helper</h3><p class="note">Tap a sample order to fill the question box.</p></div>
-    <div id="orders"></div>
-    <button id="resetData" class="ghost">Reset demo data</button>
-  </section>
-
-  <section class="card wide" aria-label="Dashboard and call history">
-    <p class="eyebrow">Manager</p>
-    <h2>Dashboard</h2>
-    <div id="dashboard" class="stats"></div>
-    <p class="note">Resolution rate = resolved calls ÷ total calls. Human handoffs are not counted as resolved.</p>
-    <div class="section-head"><h3>Call history</h3></div>
-    <div class="history-tools"><input id="historySearch" placeholder="Search call, order, intent…"><select id="historyFilter"><option value="all">All calls</option><option value="RESOLVED">Resolved</option><option value="HANDED_OFF">Human handoffs</option></select></div>
-    <button id="resetHistory" class="ghost">Reset call history</button>
-    <div id="history"></div>
-    <div class="section-head"><h3>Selected call record</h3></div>
-    <button id="exportTranscript" class="ghost">Export transcript (.txt)</button>
-    <div id="callSummary" class="call-summary" hidden></div>
-    <pre id="record">Select a call from the history to see its structured record here.</pre>
-  </section>
-</main>
-<footer>
-  <p>Aria is a demo voice agent for the fictional Aura Skincare. Orders shown are sample data.</p>
-  <nav class="footer-links" aria-label="Project links">
-    <a href="https://github.com/mohdshajid-devgen/aura-voice-agent" target="_blank" rel="noreferrer">GitHub repo</a>
-    <a href="https://github.com/mohdshajid-devgen/aura-voice-agent#readme" target="_blank" rel="noreferrer">README</a>
-    <a href="https://github.com/mohdshajid-devgen/aura-voice-agent/blob/main/DECISIONS.md" target="_blank" rel="noreferrer">DECISIONS.md</a>
-  </nav>
-</footer>
-<script type="module" src="app.js"></script>
-</body></html>
+    <div class="x-scrim" id="scrim"></div>
+    <aside class="x-drawer" id="callDetail" role="dialog" aria-modal="true" aria-labelledby="detailTitle" hidden>
+      <div class="x-dhead"><div><h2 id="detailTitle">CALL</h2><small id="detailSub"></small></div><button class="x-btn x-btn--sm" id="closeDetail">Close</button></div>
+      <div class="x-dbody">
+        <div><h3>Transcript</h3><div class="x-tx" id="detailTranscript"></div></div>
+        <div><h3>Tools used</h3><div class="x-chips" id="detailTools"></div></div>
+        <div class="x-summary" id="callSummary" hidden></div>
+        <div><h3>Call record</h3><div class="x-code"><button class="x-btn x-btn--sm" id="copyRecord">Copy</button><pre id="record">Select a call from the history to see its structured record here.</pre></div></div>
+        <div><button class="x-btn x-btn--sm" id="exportTranscript">Export transcript (.txt)</button></div>
+      </div>
+    </aside>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
