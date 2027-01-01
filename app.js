@@ -439,7 +439,7 @@ function localLine(kind){
     missed: { english:"Sorry, I missed that. Could you please say it again?",
       hinglish:"Sorry, wo sunai nahi diya. Ek baar phir bol dijiye?",
       hindi:"माफ़ कीजिए, सुनाई नहीं दिया। एक बार फिर बोल दीजिए?" },
-    checkin: { english:"Hello, are you still there? If I do not hear from you in the next 10 seconds, the call will end automatically.",
+    checkin: { english:"Hello, are you still there? If I do not hear from you in the next ten seconds, the call will end automatically.",
       hinglish:"Hello, aap abhi wahan hain? Agar agle 10 second mein aapne kuch nahi bola, toh call apne aap end ho jayegi.",
       hindi:"हैलो, आप अभी वहाँ हैं? अगर अगले 10 सेकंड में आपने कुछ नहीं बोला, तो कॉल अपने आप बंद हो जाएगी।" },
     goodbye: { english:"Thank you for calling Aura Skincare. Goodbye!",
