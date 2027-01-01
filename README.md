@@ -140,4 +140,4 @@ hand off, and a different order ID is verified first.
 Feature-complete against the assessment brief: voice call with
 interruption, order tools with code-enforced rules, manager control
 panel, call records with structured JSON, test helper and the manager
-dashboard. DECISIONS.md (in my own words) is added before submission.
+dashboard. DECISIONS.md (in my own words) is in the repo.
