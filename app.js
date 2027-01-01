@@ -520,6 +520,14 @@ function userSaid(text, typed=false) {
   addTurn("Customer", text);
   call.messages.push({ role:"user", content:text });
   speakSeq++; stopVoice(); ariaSpeaking = false; // interruption: stop talking
+  // Voice end-call (Shajid, 1 Jan): customer says end/cut the call or
+  // bye -> Aria says goodbye in their language and ends the call.
+  if (/\b(call end|call cut|end (the )?call|cut (the )?call|hang up|bye|goodbye|alvida)\b/i.test(text) ||
+      /(कॉल (बंद|काट|खत्म)|अलविदा)/.test(text)) {
+    addTurn("Aria", localLine("goodbye"));
+    speak(localLine("goodbye"), endCall);
+    return true;
+  }
   askBrain();
   return true;
 }
