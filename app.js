@@ -280,7 +280,7 @@ function renderVoiceCards() {
      </div>`).join("");
   box.querySelectorAll(".x-voice").forEach(card => {
     const choose = () => { settings.voice = card.dataset.voice;
-      store.set("aria_settings", settings); renderVoiceCards(); showSettingsToast(); };
+      store.set("aria_settings", settings); renderVoiceCards();  };
     card.onclick = choose;
     card.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(); } };
   });
@@ -633,7 +633,7 @@ function bindSettings() {
   const speedEl = $("speed"); speedEl.value = settings.speed ?? 1;
   const applySpeed = () => { settings.speed = Number(speedEl.value);
     $("speedVal").textContent = Number(settings.speed).toFixed(2) + "x";
-    paintSpeed(); store.set("aria_settings", settings); showSettingsToast(); };
+    paintSpeed(); store.set("aria_settings", settings);  };
   speedEl.oninput = applySpeed; speedEl.onchange = applySpeed;
   paintSpeed();
   $("speedVal").textContent = Number(settings.speed).toFixed(2) + "x";
@@ -645,7 +645,7 @@ function bindSettings() {
       b.classList.toggle("selected", on); b.setAttribute("aria-pressed", on); });
     box.querySelectorAll("button").forEach(b => b.onclick = () => {
       settings[key] = b.dataset[attr];
-      store.set("aria_settings", settings); paint(); showSettingsToast(); renderSampleReply();
+      store.set("aria_settings", settings); paint();  renderSampleReply();
     });
     paint();
   };
@@ -689,14 +689,6 @@ function renderOrders() {
     $("typed").value = el.dataset.q; $("typed").focus();
     switchTab("call"); $("typed").focus();
   });
-}
-let settingsToastTimer;
-function showSettingsToast() {
-  const toast = $("settingsToast"); if (!toast) return;
-  toast.textContent = "✓ Updated — applies from Aria's next reply.";
-  toast.hidden = false;
-  clearTimeout(settingsToastTimer);
-  settingsToastTimer = setTimeout(() => { toast.hidden = true; }, 2600);
 }
 function renderCallSummary(record) {
   const box = $("callSummary"); if (!box) return;
