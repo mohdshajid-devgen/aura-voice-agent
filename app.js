@@ -530,7 +530,7 @@ function userSaid(text, typed=false) {
 function armSilence() {
   clearTimeout(silenceTimer);
   if (!call || ariaSpeaking) return;
-  const wait = checkedIn ? 25000 : (userHasSpoken ? Math.max(4000, 25000 - (Date.now() - (lastSpeechAt || Date.now()))) : 25000);
+  const wait = checkedIn ? 10000 : (userHasSpoken ? Math.max(4000, 15000 - (Date.now() - (lastSpeechAt || Date.now()))) : 15000);
   silenceTimer = setTimeout(() => {
     if (!call || ariaSpeaking || thinking) return;
     pauseRecog(); // check-in must not hear itself
