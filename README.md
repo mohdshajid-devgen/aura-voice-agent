@@ -6,6 +6,14 @@ Built for the Datastraw AI + Tech Intern assessment.
 
 **Live demo:** https://aura-voice-agent-sepia.vercel.app (works in Chrome, no login)
 
+The interface is a tabbed console: sidebar navigation on desktop and
+bottom tabs on mobile (Live Call / Voice Controls / Call History /
+Manager Dashboard), per-control Live / next-reply badges, voice cards,
+a visible brand-policy section, a sample-reply preview that follows
+tone and length, coloured order-status pills in the test helper, call
+history as a table with a slide-over call record, and a manager
+dashboard whose numbers are computed from the real saved call records.
+
 ## How it works (own pipeline, no voice platform)
 
 ```
@@ -23,12 +31,12 @@ Customer speaks -> echo-cancelled mic recording + VAD end-of-speech
   -> Gemini 3.5 Flash-Lite (`gemini-3.5-flash-lite`) if a Gemini key is set.
 - Language rule: pure Hindi -> Hindi, pure English -> English, mixed ->
   Hinglish, in both the transcript script and Aria's reply.
-- Manager panel, grouped as Voice configuration / Conversation style /
-  Language / Instructions: speed 0.7-1.3x, Friendly/Formal/Empathetic
-  tone, four voices with preview, language, reply length and custom
-  instructions with an explicit Save button. Changes apply from the
-  next reply, even mid-call, and a small confirmation note says so;
-  brand policy always wins over custom instructions.
+- Manager panel (Voice Controls tab): speed 0.7-1.3x,
+  Friendly/Formal/Empathetic tone, four voices with preview, language,
+  reply length and custom instructions with an explicit Save button.
+  Badges on each control say whether it is Live or applies from the
+  next reply, even mid-call; brand policy always wins over custom
+  instructions and is listed in its own section on the page.
 - The call card shows a live call timer; the finished call's duration
   is saved in its record.
 - Call records keep the timestamped transcript, tools used, honest
