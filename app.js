@@ -68,11 +68,11 @@ function startListening(kind = "turn"){
   listenKind = kind; // tap-interrupt turns are "barge": empty transcript must prompt, not silently relisten
   listening=true; speechCapture=null; loudTurnSince=0;
   listenGraceUntil=Date.now()+250; // let Aria's echo tail die down
-  setStatus("Listening"); $("orb").className="listening"; updateMic();
+  setStatus("Listening"); setOrbState("listening"); updateMic();
 }
 function stopListening(){
   listening=false; speechCapture=null;
-  if(call && !ariaSpeaking){ setStatus("Your turn"); $("orb").className=""; }
+  if(call && !ariaSpeaking){ setStatus("Your turn"); setOrbState("idle"); }
   updateMic();
 }
 
@@ -211,7 +211,7 @@ function bargeIn(fromMs){
   clearTimeout(silenceTimer);
   interruptPending = true; armInterruptWatchdog();
   bargeCaptureUntil = Date.now() + 10000;
-  setStatus("Listening"); $("orb").className = "listening"; updateMic();
+  setStatus("Listening"); setOrbState("listening"); updateMic();
   if (fromMs && micStream) {
     // Voice barge-in: customer is ALREADY mid-sentence; keep recording
     // the echo-cancelled mic (pre-roll included) until they pause,
@@ -242,7 +242,10 @@ const tools = {
   transfer_to_human(a) {
     call.handedOff = true;
     $("handoff").hidden = false;
-    $("handoff").innerHTML = `<b>Human handoff (simulated)</b><br>Customer: ${a.customer_name||"Unknown"}<br>Order: ${a.order_id||"-"}<br>Reason: ${a.reason}<br>Summary: ${a.summary}`;
+    const escH = v => String(v ?? "-").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+    $("handdl").innerHTML = `<dt>Customer</dt><dd>${escH(a.customer_name||"Unknown")}</dd>` +
+      `<dt>Order</dt><dd>${escH(a.order_id||"-")}</dd><dt>Reason</dt><dd>${escH(a.reason)}</dd>` +
+      `<dt>Summary</dt><dd>${escH(a.summary)}</dd>`;
     return { ok:true, message:"Handoff shown on screen. Tell the customer a person will take over and they will not need to repeat anything." };
   },
 };
@@ -253,10 +256,10 @@ const tools = {
 // the list. Voice changes ONLY the speaker - reply language always
 // follows the customer (voice is not sent to the chat API).
 const SARVAM_VOICES = [
-  { id:"sarvam-ishita", label:"Ishita (Sarvam) \u2605 liked, default", sarvam:true },
-  { id:"sarvam-ritu", label:"Ritu (Sarvam) \u2605 liked", sarvam:true },
-  { id:"sarvam-suhani", label:"Suhani (Sarvam) \u2605 liked", sarvam:true },
-  { id:"sarvam-roopa", label:"Roopa (Sarvam)", sarvam:true },
+  { id:"sarvam-ishita", name:"Ishita", desc:"Warm, default", label:"Ishita (Sarvam) \u2605 liked, default", sarvam:true },
+  { id:"sarvam-ritu", name:"Ritu", desc:"Bright, upbeat", label:"Ritu (Sarvam) \u2605 liked", sarvam:true },
+  { id:"sarvam-suhani", name:"Suhani", desc:"Soft, calm", label:"Suhani (Sarvam) \u2605 liked", sarvam:true },
+  { id:"sarvam-roopa", name:"Roopa", desc:"Clear, steady", label:"Roopa (Sarvam)", sarvam:true },
 ];
 function voiceProfiles() { return SARVAM_VOICES; }
 function currentProfile() {
@@ -264,14 +267,30 @@ function currentProfile() {
   return ps.find(p => p.id === settings.voice)
     || ps.find(p => p.id === "sarvam-ishita") || ps[0];
 }
-function fillVoices() {
-  const ps = voiceProfiles();
-  const sel = $("voice"); if (!sel) return;
+// Voice selectable cards (video look): selected = clay tint + border,
+// Preview button on the right. Selecting applies silently mid-call;
+// preview speaks only when idle (same rule as before).
+function renderVoiceCards() {
+  const box = $("voiceCards"); if (!box) return;
   const keep = currentProfile()?.id;
-  sel.innerHTML = ps.map(p => `<option value="${p.id}">${p.label}</option>`).join("");
-  if (keep) sel.value = keep;
+  box.innerHTML = voiceProfiles().map(p =>
+    `<div class="x-voice${p.id === keep ? " is-on" : ""}" data-voice="${p.id}">
+       <button class="x-vsel" aria-pressed="${p.id === keep}">${p.name}<small>${p.desc}</small></button>
+       <button class="x-btn x-btn--sm" data-preview="${p.id}">Preview</button>
+     </div>`).join("");
+  box.querySelectorAll(".x-voice").forEach(card => {
+    const choose = () => { settings.voice = card.dataset.voice;
+      store.set("aria_settings", settings); renderVoiceCards(); showSettingsToast(); };
+    card.onclick = choose;
+    card.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(); } };
+  });
+  box.querySelectorAll("[data-preview]").forEach(btn => btn.onclick = e => {
+    e.stopPropagation();
+    settings.voice = btn.dataset.preview;
+    store.set("aria_settings", settings); renderVoiceCards();
+    if (!call) speak("Hello, I am Aria from Aura Skincare. How can I help you today?");
+  });
 }
-fillVoices();
 function speakable(text) {
   return text.replace(/\*+/g, "").replace(/₹\s?([\d,]+)/g, "$1 rupees")
     .replace(/\bRs\.?\s?([\d,]+)/g, "$1 rupees").replace(/%/g, " percent")
@@ -371,27 +390,31 @@ function speak(text, done, onFirstAudio) {
   lastAriaTexts = [...lastAriaTexts.slice(-2), text];
   stopVoice();
   const prof = currentProfile();
-  setStatus("Speaking"); $("orb").className = "speaking";
+  setStatus("Speaking"); setOrbState("speaking");
   let finished=false;
   const finish=()=>{ if(finished||mySeq!==speakSeq) return; finished=true; ariaSpeaking=false;
-    $("orb").className=""; if(call) setStatus("Listening"); else updateMic(); done&&done(); scheduleAutoListen(150); };
+    setOrbState("idle"); if(call) setStatus("Listening"); else updateMic(); done&&done(); scheduleAutoListen(150); };
   speakSarvam(text, prof, mySeq, finish, onFirstAudio); // Sarvam only
 }
 // ---------- call flow ----------
-function setStatus(s) { $("status").textContent = s; updateMic(); }
+function setOrbState(state) { const c = $("callcard"); if (c) c.dataset.s = state; }
+function setStatus(s) { $("status").textContent = s;
+  setOrbState(s === "Speaking" ? "speaking" : s === "Thinking" ? "thinking"
+    : (s === "Listening" || s === "Your turn") ? "listening" : "idle");
+  updateMic(); }
 // Mic button exists only during a call, entering with an animation.
 function showMic(on) {
-  const wrap = document.querySelector(".mic-wrap"); if (!wrap) return;
-  wrap.classList.toggle("show", on);
-  if (on) { wrap.classList.remove("enter"); void wrap.offsetWidth; wrap.classList.add("enter"); }
+  // Mic button lives in the transcript row now (video look); the call
+  // timer shows only while a call is running.
+  const t = $("callTimer"); if (t) t.hidden = !on;
 }
 // Mic button shows what a tap will do right now.
 function updateMic() {
   const btn = $("micBtn"), label = $("micLabel"); if (!btn) return;
-  btn.className = ariaSpeaking ? "interrupt" : (listening ? "listening" : "");
+  btn.className = "x-btn" + ((ariaSpeaking || listening) ? " is-on" : "");
   label.textContent = ariaSpeaking ? "Just talk over Aria to interrupt, or tap mic"
     : listening ? "Listening — speak now (tap mic to mute)"
-    : call ? "Your turn — just speak, or tap mic" : "Tap mic to talk";
+    : call ? "Your turn — just speak, or tap mic" : "";
 }
 // Push-to-talk: mic opens only on tap. While Aria speaks, tap stops her
 // and starts listening (echo guard stays: recognition starts after her
@@ -409,16 +432,18 @@ function addTurn(who, text, ms, t0) {
   call.transcript.push(rec);
   // Honest timing: "replied in 0.6s" was only the brain (LLM) time;
   // the voice starts later after TTS. Show both, updating live.
-  const el = document.createElement("div"); el.className = "turn" + (who === "Customer" ? " customer" : " aria");
-  el.innerHTML = `<b>${who}</b> <small>${t}${ms ? ` · reply ready in ${(ms/1000).toFixed(1)}s · voice starting…` : ""}</small><br>`;
-  el.append(document.createTextNode(text));
-  const empty=$("transcript").querySelector(".empty"); if(empty) empty.remove();
+  const el = document.createElement("div"); el.className = "x-msg" + (who === "Customer" ? "" : " x-msg--aria");
+  el.innerHTML = `<span class="x-who">${who}</span><div class="x-text"><p></p>` +
+    (ms ? `<small class="x-timing">reply ready in ${(ms/1000).toFixed(1)}s · voice starting…</small>` : "") + `</div>` +
+    `<span class="x-aux">${ms ? `<span class="x-lat">${ms} ms</span>` : ""}<span>${t}</span></span>`;
+  el.querySelector("p").append(document.createTextNode(text));
+  const empty=$("transcript").querySelector(".x-empty"); if(empty) empty.remove();
   $("transcript").append(el); $("transcript").scrollTop = 1e6;
   let shown = false;
   return () => { if (shown || !ms) return; shown = true;
     const voiceMs = Math.round(performance.now() - (t0 ?? performance.now()));
     rec.voice_start_ms = voiceMs;
-    el.querySelector("small").textContent =
+    el.querySelector(".x-timing").textContent =
       `${t} · reply ready in ${(ms/1000).toFixed(1)}s · voice started in ${(voiceMs/1000).toFixed(1)}s`;
   };
 }
@@ -579,7 +604,7 @@ function endCall() {
   userHasSpoken=false; showMic(false); stopVoice(); stopMic();
   const intents = call.toolsUsed.includes("cancel_order") ? "CANCEL_ORDER"
     : call.handedOff ? "HUMAN_HANDOFF" : call.toolsUsed.length ? "ORDER_STATUS" : "GENERAL_QUERY";
-  const record = { call_id:call.id, customer_intent:intents, order_id:call.orderId,
+  const record = { call_id:call.id, started_at:call.started.toISOString(), customer_intent:intents, order_id:call.orderId,
     customer_verified:call.verified, resolution_status:call.handedOff ? "HANDED_OFF" : "RESOLVED",
     tools_used:[...new Set(call.toolsUsed)], handed_off_to_human:call.handedOff,
     language:call.lang || settings.language,
@@ -587,14 +612,13 @@ function endCall() {
     call_summary:`${call.transcript.length} turns. Tools: ${call.toolsUsed.join(", ") || "none"}. ${call.handedOff ? "Handed to human." : "Handled by Aria."}`,
     call_duration_s:Math.round((Date.now()-call.started)/1000), transcript:call.transcript };
   history.unshift(record); selectedRecord=-1; store.set("aria_history", history);
-  call = null; setStatus("Ready"); $("orb").className = "";
+  call = null; setStatus("Idle"); setOrbState("idle");
   $("startBtn").disabled = false; $("endBtn").disabled = true;
   // No auto-scroll on call end (Shajid, 31 Dec): the page stays where
   // it is. The summary/record appear only when a call is clicked in
   // the history list below.
   renderHistory();
-  $("record").textContent = "Select a call from the history to see its structured record here.";
-  renderCallSummary(null);
+  renderCallDetail(null);
 }
 
 // ---------- panel, orders, history, dashboard ----------
@@ -605,25 +629,30 @@ function bindSettings() {
     el.style.setProperty("--fill", pct + "%"); };
   // Custom instructions are excluded: they apply only on Save (below),
   // so unsaved edits never leak into Aria's replies.
-  const map = { speed:"speed", tone:"tone", voice:"voice", language:"language", replyLength:"replyLength" };
-  for (const [id, key] of Object.entries(map)) {
-    if (id !== "voice") $(id).value = settings[key] ?? $(id).value;
-    // Both events: some mobile browsers fire change but not input on
-    // <select>, which silently dropped tone/voice changes mid-call.
-    const apply = e => { settings[key] = id === "speed" ? Number(e.target.value) : e.target.value;
-      $("speedVal").textContent = Number(settings.speed).toFixed(2).replace(/0$/,"") + "x";
-      paintSpeed(); store.set("aria_settings", settings); showSettingsToast(); };
-    $(id).oninput = apply; $(id).onchange = apply;
-  }
-  fillVoices(); // restore saved voice profile into the dropdown
+  // Speed slider (Live · next reply).
+  const speedEl = $("speed"); speedEl.value = settings.speed ?? 1;
+  const applySpeed = () => { settings.speed = Number(speedEl.value);
+    $("speedVal").textContent = Number(settings.speed).toFixed(2) + "x";
+    paintSpeed(); store.set("aria_settings", settings); showSettingsToast(); };
+  speedEl.oninput = applySpeed; speedEl.onchange = applySpeed;
   paintSpeed();
-  $("speedVal").textContent = Number(settings.speed).toFixed(2).replace(/0$/,"") + "x";
-  // Preview only when idle: during a call, changing the voice must not
-  // speak the greeting over the conversation (it stopped Aria's reply,
-  // flipped the status to Speaking and the mic to orange). Mid-call the
-  // new voice simply applies silently from Aria's next reply.
-  const preview = () => { if (call) return;
-    speak("Hello, I am Aria from Aura Skincare. How can I help you today?"); };
+  $("speedVal").textContent = Number(settings.speed).toFixed(2) + "x";
+  // Segmented controls (video look): Tone / Language / Reply length.
+  const segmented = (id, attr, key) => {
+    const box = $(id); if (!box) return;
+    const paint = () => box.querySelectorAll("button").forEach(b => {
+      const on = b.dataset[attr] === String(settings[key]);
+      b.classList.toggle("selected", on); b.setAttribute("aria-pressed", on); });
+    box.querySelectorAll("button").forEach(b => b.onclick = () => {
+      settings[key] = b.dataset[attr];
+      store.set("aria_settings", settings); paint(); showSettingsToast(); renderSampleReply();
+    });
+    paint();
+  };
+  segmented("toneSeg", "tone", "tone");
+  segmented("languageSeg", "language", "language");
+  segmented("replyLengthSeg", "length", "replyLength");
+  renderVoiceCards(); // restore saved voice into the cards
   // Dirty-state Save (Shajid, 31 Dec): once saved, the small ✓ message
   // stays and the button disappears; unsaved edits keep the button;
   // tapping or editing the box brings the button back.
@@ -643,19 +672,22 @@ function bindSettings() {
       markClean(); // saved: message shows, button goes away
     } catch { savedMsg.textContent = "Could not save — please try again."; } // button stays
   };
-  $("previewVoice").onclick = preview;
-  $("voice").addEventListener("change", preview); // hear it at once when idle; silent mid-call
   $("resetSettings").onclick = () => { settings = { speed:1, tone:"Friendly", voice:settings.voice, language:"auto", replyLength:"Short", customInstructions:"" };
-    store.set("aria_settings", settings); bindSettings(); };
+    store.set("aria_settings", settings); bindSettings(); renderSampleReply(); };
 }
 function renderOrders() {
   // Test helper: tap a sample order to fill the type box with a ready
   // question, so an evaluator can test in one tap without memorising IDs.
+  const inr = v => "₹" + Number(v).toLocaleString("en-IN");
   $("orders").innerHTML = orders.map(o =>
-    `<div class="order-chip" data-q="Where is my order ${o.order_id}? My phone ends with ${o.phone_last4}" title="Tap to fill the question box">${o.order_id} · ${o.customer} · phone …${o.phone_last4} · ${o.item} · <b>${o.status}</b></div>`).join("");
-  document.querySelectorAll(".order-chip").forEach(el => el.onclick = () => {
+    `<li data-q="Where is my order ${o.order_id}? My phone ends with ${o.phone_last4}" title="Tap to fill the question box">
+       <span><code>${o.order_id}</code> · ${o.customer}</span>
+       <span class="x-st" data-k="${o.status}">${o.status}</span>
+       <small>···· ${o.phone_last4} · ${o.item} · ${inr(o.value)} ${o.payment}</small>
+     </li>`).join("");
+  document.querySelectorAll("#orders li").forEach(el => el.onclick = () => {
     $("typed").value = el.dataset.q; $("typed").focus();
-    document.querySelector(".call").scrollIntoView({ behavior:"smooth", block:"start" });
+    switchTab("call"); $("typed").focus();
   });
 }
 let settingsToastTimer;
@@ -681,31 +713,111 @@ function renderCallSummary(record) {
     ["Customer verified", record.customer_verified ? "Yes" : "No"],
     ["Duration", record.call_duration_s != null ? fmtDur(record.call_duration_s * 1000) : "—"],
   ];
-  box.innerHTML = `<h4>Call summary</h4><dl>${items.map(([k,v]) =>
+  box.innerHTML = `<h3>Call summary</h3><dl>${items.map(([k,v]) =>
     `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>` +
     (record.call_summary ? `<p>${esc(record.call_summary)}</p>` : "");
   box.hidden = false;
 }
+// Call detail (video look): header, transcript, tools, summary card,
+// dark JSON record with Copy. Real fields only — no sentiment.
+function renderCallDetail(record) {
+  const box = $("callDetail"); if (!box) return;
+  const scrim = $("scrim");
+  if (!record) { box.hidden = true; box.classList.remove("is-on");
+    if (scrim) scrim.classList.remove("is-on"); return; }
+  const esc = v => String(v ?? "—").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const when = record.started_at ? new Date(record.started_at) : null;
+  const dateStr = when ? when.toLocaleDateString("en-IN",{day:"numeric",month:"short"}) + ", " +
+    when.toLocaleTimeString("en-IN",{hour:"2-digit",minute:"2-digit",hour12:true}).toLowerCase()
+    : ((record.transcript||[])[0]?.at || "");
+  const lang = String(record.language || "—");
+  const dur = record.call_duration_s != null ? fmtDur(record.call_duration_s*1000).replace(/^0/,"") : "—";
+  $("detailTitle").textContent = record.call_id;
+  $("detailSub").textContent = [dateStr, lang.charAt(0).toUpperCase()+lang.slice(1), dur].filter(Boolean).join(" · ");
+  $("detailTranscript").innerHTML = (record.transcript||[]).length
+    ? record.transcript.map(t =>
+      `<div class="x-msg${t.who === "Customer" ? "" : " x-msg--aria"}">
+         <span class="x-who">${esc(t.who)}</span><div class="x-text"><p>${esc(t.text)}</p></div>
+         <span class="x-aux"><span>${esc(t.at)}</span></span></div>`).join("")
+    : `<p class="x-empty">No transcript saved.</p>`;
+  const tools = record.tools_used || [];
+  $("detailTools").innerHTML = tools.length
+    ? tools.map(t => `<span class="x-chip">${esc(t)}</span>`).join("")
+    : `<span class="x-hint">No tools used</span>`;
+  $("record").textContent = JSON.stringify(record, null, 2);
+  renderCallSummary(record);
+  box.hidden = false;
+  requestAnimationFrame(() => { box.classList.add("is-on");
+    if (scrim) scrim.classList.add("is-on"); });
+}
+let dashPeriod = "all";
 function renderHistory() {
-  const resolved = history.filter(h => h.resolution_status === "RESOLVED").length;
-  const handoffs = history.filter(h => h.handed_off_to_human).length;
-  $("dashboard").innerHTML = [
-    ["Total calls", history.length],
-    ["Resolved calls", resolved],
-    ["Human handoffs", handoffs],
-    ["Resolution rate", history.length ? Math.round(resolved/history.length*100)+"%" : "—"],
-  ].map(([k,v]) => `<div class="stat"><b>${v}</b>${k}</div>`).join("");
+  const esc = v => String(v ?? "—").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  // Dashboard numbers always come from the real saved call records
+  // (optionally only today's); empty state is an honest 0 / —.
+  const today = new Date().toDateString();
+  const scoped = dashPeriod === "today"
+    ? history.filter(h => h.started_at && new Date(h.started_at).toDateString() === today)
+    : history;
+  const resolved = scoped.filter(h => h.resolution_status === "RESOLVED").length;
+  const handed = scoped.filter(h => h.handed_off_to_human).length;
+  const rate = scoped.length ? Math.round(resolved/scoped.length*100) : 0;
+  const respMs = scoped.flatMap(h => (h.transcript||[]).map(t => t.response_ms).filter(Boolean));
+  const avgResp = respMs.length ? (respMs.reduce((a,b)=>a+b,0)/respMs.length/1000).toFixed(1)+"s" : "—";
+  $("kCalls").textContent = scoped.length;
+  $("kRes").textContent = rate + "%";
+  $("kLat").textContent = avgResp;
+  $("kHo").textContent = handed;
+  const countBy = fn => { const m = {}; scoped.forEach(h => { const k = fn(h); m[k] = (m[k]||0)+1; });
+    return Object.entries(m).sort((a,b)=>b[1]-a[1]); };
+  const barsHtml = entries => entries.length
+    ? entries.map(([k,v]) => `<div class="x-bar-row"><span>${esc(k)}</span><b>${v}</b>` +
+        `<span class="x-bar-track"><span class="x-bar-fill" style="display:block;width:${Math.round(v/scoped.length*100)}%"></span></span></div>`).join("")
+    : `<p class="x-empty">No calls yet.</p>`;
+  $("dashReasons").innerHTML = barsHtml(countBy(h => String(h.customer_intent||"—").replaceAll("_"," ")));
+  $("dashLang").innerHTML = barsHtml(countBy(h => { const l = String(h.language||"—");
+    return l.charAt(0).toUpperCase() + l.slice(1); }));
+  const follow = scoped.filter(h => h.handed_off_to_human);
+  $("dashFollow").innerHTML = follow.length
+    ? follow.map(h => { const i = history.indexOf(h);
+        return `<li data-i="${i}" tabindex="0" title="Open this call"><span class="x-fh"><code>${esc(h.call_id)}</code>` +
+          (h.order_id ? `<span>${esc(h.order_id)}</span>` : "") +
+          `<span class="x-res" data-r="HANDED_OFF">Human handoff</span></span>` +
+          `<p>${esc(h.call_summary || "")}</p></li>`; }).join("")
+    : `<li class="x-none">No calls need follow-up.</li>`;
+  document.querySelectorAll("#dashFollow li[data-i]").forEach(el => {
+    const open = () => { selectedRecord = Number(el.dataset.i); renderCallDetail(history[selectedRecord]); };
+    el.onclick = open; el.onkeydown = e => { if (e.key === "Enter") open(); };
+  });
+  $("dashRbar").innerHTML = scoped.length
+    ? `<i style="width:${rate}%;background:var(--x-green)"></i><i style="width:${100-rate}%;background:var(--x-amber)"></i>` : "";
+  $("dashRbar").setAttribute("aria-label", `${resolved} of ${scoped.length} calls resolved (${rate}%)`);
+  $("dashRrows").innerHTML =
+    `<div><dt><i style="background:var(--x-green)"></i>Resolved</dt><dd>${resolved} <small>(${rate}%)</small></dd></div>` +
+    `<div><dt><i style="background:var(--x-amber)"></i>Handed to human</dt><dd>${handed}</dd></div>` +
+    `<div><dt>Total calls</dt><dd>${scoped.length}</dd></div>`;
   const q=($("historySearch")?.value||"").toLowerCase(), f=$("historyFilter")?.value||"all";
   const rows=history.map((h,i)=>({h,i})).filter(({h})=>
     (f==="all"||h.resolution_status===f) &&
     (!q || JSON.stringify(h).toLowerCase().includes(q)));
-  $("history").innerHTML = rows.length ? rows.map(({h,i}) =>
-    `<div class="hist" data-i="${i}"><b>${h.call_id}</b> · ${h.customer_intent.replaceAll("_"," ")} · ${h.resolution_status} · ${h.order_id||""}${h.call_duration_s?` · ${fmtDur(h.call_duration_s*1000)}`:""}</div>`).join("")
-    : "<p class='note'>No calls match. Start a call above or clear the search.</p>";
-  document.querySelectorAll(".hist").forEach(el => el.onclick = () => {
-    selectedRecord=Number(el.dataset.i);
-    $("record").textContent = JSON.stringify(history[selectedRecord], null, 2);
-    renderCallSummary(history[selectedRecord]);
+  $("historyRows").innerHTML = rows.map(({h,i}) => {
+    const when = h.started_at ? new Date(h.started_at) : null;
+    const time = when ? when.toLocaleDateString("en-IN",{day:"numeric",month:"short"}) + ", " +
+      when.toLocaleTimeString("en-IN",{hour:"2-digit",minute:"2-digit",hour12:true}).toLowerCase() : "—";
+    const lang = String(h.language||"—");
+    return `<tr class="hist" data-i="${i}" tabindex="0" title="Select to see transcript, tools and record">` +
+      `<td><code>${esc(h.call_id)}</code></td><td>${esc(time)}</td>` +
+      `<td>${esc(lang.charAt(0).toUpperCase()+lang.slice(1))}</td>` +
+      `<td>${esc(String(h.customer_intent||"—").replaceAll("_"," "))}</td><td>${esc(h.order_id||"—")}</td>` +
+      `<td><span class="x-res" data-r="${esc(h.resolution_status)}">${esc(String(h.resolution_status||"—").replaceAll("_"," "))}</span></td>` +
+      `<td>${h.call_duration_s?fmtDur(h.call_duration_s*1000):"—"}</td></tr>`;
+  }).join("");
+  $("historyHint").textContent = rows.length
+    ? "Select a call to see its transcript, tools and record."
+    : "No calls match. Start a call or clear the search.";
+  document.querySelectorAll(".hist").forEach(el => {
+    const open = () => { selectedRecord=Number(el.dataset.i); renderCallDetail(history[selectedRecord]); };
+    el.onclick = open; el.onkeydown = e => { if (e.key === "Enter") open(); };
   });
 }
 $("historySearch").oninput=renderHistory; $("historyFilter").onchange=renderHistory;
@@ -725,10 +837,89 @@ $("sendBtn").onclick = sendTyped;
 $("micBtn").onclick = micTap;
 $("orb").onclick = micTap; // bonus shortcut; the mic button is the clear way
 updateMic();
-$("resetHistory").onclick = () => { history = []; store.set("aria_history", history); selectedRecord = 0; renderHistory(); };
+$("resetHistory").onclick = () => { history = []; store.set("aria_history", history); selectedRecord = -1; renderHistory(); renderCallDetail(null); };
 $("resetData").onclick = () => { orders = structuredClone(SAMPLE_ORDERS); store.set("aria_orders", orders); renderOrders(); };
 bindSettings(); renderOrders(); renderHistory();
 // Summary/record wait for a history click, including on first load.
 selectedRecord = -1;
-$("record").textContent = "Select a call from the history to see its structured record here.";
-renderCallSummary(null);
+renderCallDetail(null);
+$("closeDetail").onclick = () => { selectedRecord = -1; renderCallDetail(null); };
+$("scrim").onclick = () => { selectedRecord = -1; renderCallDetail(null); };
+document.querySelectorAll("#dper button").forEach(b => b.onclick = () => {
+  dashPeriod = b.dataset.p;
+  document.querySelectorAll("#dper button").forEach(x => x.setAttribute("aria-pressed", x === b));
+  renderHistory();
+});
+$("copyRecord").onclick = async () => {
+  try { await navigator.clipboard.writeText($("record").textContent);
+    $("copyRecord").textContent = "Copied";
+    setTimeout(() => { $("copyRecord").textContent = "Copy"; }, 1600);
+  } catch { $("copyRecord").textContent = "Copy failed"; }
+};
+// Brand policy accordion: the + / − marker is drawn by CSS (details/summary).
+
+// v2 tab navigation: one section at a time; a running call keeps
+// running while the manager switches tabs.
+const TAB_TITLES = { call:"Live Call", controls:"Voice Controls", history:"Call History", dashboard:"Manager Dashboard" };
+function switchTab(name){
+  if (!TAB_TITLES[name]) name = "call";
+  document.querySelectorAll(".x-nav button").forEach(t => {
+    if (t.dataset.tab === name) t.setAttribute("aria-current", "page");
+    else t.removeAttribute("aria-current");
+  });
+  document.querySelectorAll("[data-panel]").forEach(pn => { pn.hidden = pn.dataset.panel !== name; });
+  $("pageTitle").textContent = TAB_TITLES[name];
+}
+document.querySelectorAll(".x-nav button").forEach(t => t.onclick = () => switchTab(t.dataset.tab));
+switchTab(location.hash.replace("#","") || "call");
+
+// v2 sample reply cards: fixed preview lines per tone/length, so a
+// manager sees the effect of settings without a call or API use.
+const SAMPLE_REPLIES = {
+  Friendly: {
+    Short: [
+      "Sure thing! Your Vitamin C Serum (30ml) is out for delivery and should arrive by 6 PM today.",
+      "Oh no, sorry about this! ORD-102 was delivered 14 days ago, which is past our 7-day return window.",
+      "Oh no, sorry about this! We don't have any offers running right now.",
+    ],
+    Detailed: [
+      "Sure thing! Your Vitamin C Serum (30ml) is out for delivery with BlueDart (BD-982103) and should arrive by 6 PM today. Keep your phone handy — the delivery partner may call when they are nearby.",
+      "Oh no, sorry about this! ORD-102 was delivered 14 days ago, which is past our 7-day return window, so I cannot take it back. If the item arrived damaged or defective, tell me and I will connect you to a person.",
+      "Oh no, sorry about this! We don't have any offers running right now. Shipping is free on orders of ₹499 and above, though — that may help on your next order.",
+    ],
+  },
+  Formal: {
+    Short: [
+      "Certainly. Your Vitamin C Serum (30ml) is out for delivery and is expected by 6 PM today.",
+      "I apologise. ORD-102 was delivered 14 days ago, which is beyond our 7-day return window.",
+      "I apologise. We do not have any offers running at this time.",
+    ],
+    Detailed: [
+      "Certainly. Your Vitamin C Serum (30ml) is out for delivery with BlueDart (BD-982103) and is expected by 6 PM today. Please keep your phone available, as the delivery partner may contact you on arrival.",
+      "I apologise for the inconvenience. ORD-102 was delivered 14 days ago, which is beyond our 7-day return window, so a return cannot be accepted. If the item arrived damaged or defective, I can connect you to a member of our team.",
+      "I apologise. We do not have any offers running at this time. Delivery is complimentary on orders of ₹499 and above, which may be useful for your next order.",
+    ],
+  },
+  Empathetic: {
+    Short: [
+      "I understand the wait feels long. Your Vitamin C Serum (30ml) is out for delivery and should arrive by 6 PM today.",
+      "I'm really sorry about this. ORD-102 was delivered 14 days ago, past our 7-day return window.",
+      "I'm sorry to disappoint you — we don't have any offers running right now.",
+    ],
+    Detailed: [
+      "I understand waiting is frustrating, and I'm sorry for the delay. Your Vitamin C Serum (30ml) is out for delivery with BlueDart (BD-982103) and should arrive by 6 PM today. Please keep your phone handy in case the delivery partner calls.",
+      "I'm really sorry about this. ORD-102 was delivered 14 days ago, which is past our 7-day return window, so I cannot take it back. If it arrived damaged or defective, please tell me and I will connect you to a person who can help.",
+      "I'm sorry to disappoint you — we don't have any offers running right now. Shipping is free on orders of ₹499 and above, so that can still save you a little on your next order.",
+    ],
+  },
+};
+const SAMPLE_LABELS = ["Order status · ORD-101", "Return refused · ORD-102", "Asked about offers"];
+function renderSampleReply(){
+  const box = $("sampleReply"); if (!box) return;
+  const lines = (SAMPLE_REPLIES[settings.tone] || SAMPLE_REPLIES.Friendly)[settings.replyLength]
+    || SAMPLE_REPLIES.Friendly.Short;
+  box.innerHTML = lines.map((line, i) =>
+    `<p><small>${SAMPLE_LABELS[i]}</small><span class="sample-text"></span></p>`).join("");
+  box.querySelectorAll(".sample-text").forEach((el, i) => { el.textContent = lines[i]; });
+}
+renderSampleReply();
